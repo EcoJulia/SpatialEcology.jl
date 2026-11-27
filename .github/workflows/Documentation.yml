@@ -6,6 +6,9 @@ on:
       - main
     tags: '*'
   pull_request:
+  # Run by hand on a tag to (re)build that release's docs:
+  # gh workflow run Documentation.yml --ref v0.12.0
+  workflow_dispatch:
 
 jobs:
   build:
