@@ -74,7 +74,7 @@ Locations(coords, sitestats) = Locations{typeof(coords)}(coords, sitestats)
 
 #it's a question how many of these structs need to be mutable, as opposed to when you want to allocate a new object
 """
-    Commatrix
+    ComMatrix
 
 A type that holds a species-by-sites matrix of either presence data or
 abundances, along with the names of species and sites

@@ -1,4 +1,5 @@
-using Documenter, SpatialEcology
+# Rasters loads the RastersExt extension, so its docstrings are there for @docs.
+using Documenter, SpatialEcology, Rasters
 
 makedocs(
     sitename = "Spatial Ecology in Julia",
