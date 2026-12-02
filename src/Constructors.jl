@@ -1,9 +1,7 @@
 
-# Big TODO we are still missing the functionality that does the aligning in the constructors
-
 Assemblage(assm::SEAssemblage) = Assemblage(assm.site, assm.occ) # Not a copy constructor - Just a function that will reduce derived types to the base type
 
-const _ASSEMBLAGE_KEYWORDS = "`format`, `valuetype`, `sitecolumns`, `xycols` or `cdtype`"
+const _ASSEMBLAGE_KEYWORDS = "`format`, `valuetype`, `sitecolumns`, `xycols`, `sitecol` or `cdtype`"
 const _COMMATRIX_KEYWORDS = "`format`, `valuetype` or `sitecolumns`"
 
 """
@@ -40,8 +38,8 @@ For occurrences and coordinates in separate tables, use `Assemblage(occ, coords)
 """
 function Assemblage(occ::DataFrames.DataFrame; format::Symbol = :auto, verbose::Bool = true, kwargs...)
     occdf, coords, notes = parsesingleDataFrame(occ; format)
-    cm, _ = _readcommatrix(occdf; format = :phylocom)
-    coordmat, _ = _readcoords(coords; xycols = (1, 2))
+    cm, _, _ = _readcommatrix(occdf; format = :phylocom)
+    coordmat, _, _ = _readcoords(coords; xycols = (1, 2))   # in the order of the sites, by construction
     push!(notes, "$(nspecies(cm)) species × $(nsites(cm)) sites")
     asm, anotes = _build(cm, coordmat; kwargs...)
     verbose && _report("Assemblage", vcat(notes, anotes), "`format` or `cdtype`")
@@ -68,18 +66,35 @@ keywords.
 `coords` is a two-column matrix `[x y]` or a table. From a table, x and y are
 - the two columns given by `xycols`, as names or positions, x first;
 - otherwise, if the table has two numeric columns, the first and the second;
-- otherwise, if it has three columns of which exactly one is not numeric (the
-  site names), the two numeric columns in order.
+- otherwise, if it has three columns of which exactly one is not numeric, or of
+  which one is named by `sitecol`, the other two columns in order.
 Any other table is an `ArgumentError` that asks for `xycols`.
 
-Sites are paired with coordinates **by position**: row `i` of the coordinates
-belongs to site `i` of the occurrences. Site names are not matched, so the rows
-must come in the same order as the sites.
+The site names of a coordinate table are in the column given by `sitecol`;
+otherwise in its one column that is not numeric, or, with `xycols` given, in
+its one column besides x and y. Names are compared as strings, so numeric site
+IDs work.
+
+# Pairing sites with coordinates
+- If the coordinates have site names, each site is **matched by name**: the
+  coordinate rows are reordered to the order of the sites, and rows for sites
+  that are not in the occurrences are dropped. A site without coordinates, or a
+  name repeated in the coordinates, is an `ArgumentError`.
+- If the occurrences have no site names of their own (a wide table without a
+  name column read with `sitecolumns = false`, whose sites are numbered, or a
+  matrix whose sites are called `site1`, `site2`, …), sites are paired with
+  coordinates by position and take their names from the coordinates.
+- If the coordinates are a matrix, have no site column, or
+  `match_to_coords = false`, sites are paired **by position**: row `i` of the
+  coordinates belongs to site `i`.
 
 # Keywords
 - `format`, `valuetype`, `sitecolumns`: how to read an occurrence table; see
   [`ComMatrix`](@ref).
 - `xycols = nothing`: the coordinate columns, x first, e.g. `xycols = (:lon, :lat)`.
+- `sitecol = nothing`: the coordinates' site-name column, e.g. `sitecol = :cell`.
+- `match_to_coords = true`: match sites to coordinates by name when the
+  coordinates have site names; `false` pairs them by position.
 - `cdtype = SpatialEcology.auto`: `SpatialEcology.griddata` reads the
   coordinates as the cell centres of a regular grid (an `ArgumentError` if they
   do not form one), `SpatialEcology.pointdata` as points. `auto` makes a grid of
@@ -88,8 +103,8 @@ must come in the same order as the sites.
   `cdtype = SpatialEcology.griddata` for those.
 - `verbose = true`: print one message saying how the input was read: the
   occurrence format and orientation, where the names came from, the value type,
-  the coordinate columns, and grid or points (with the reason). `verbose = false`
-  silences it.
+  the coordinate columns, how sites were paired with coordinates, and grid or
+  points (with the reason). `verbose = false` silences it.
 - `dropemptyspecies = false`, `dropemptysites = false`: drop the species that
   occur nowhere, and the sites that hold no species.
 - `traits`, `sitestat`: `DataFrame`s of species traits and site statistics, one
@@ -100,16 +115,17 @@ must come in the same order as the sites.
 amph = Assemblage(amphdata[!, 4:end], amphdata[!, 1:3]; sitecolumns = false)
 
 asm = Assemblage(CSV.File("records.csv"), CSV.File("plots.csv");
-                 format = :phylocom, xycols = (:lon, :lat))
+                 format = :phylocom, xycols = (:lon, :lat), sitecol = :plot)
 ```
 """
 function Assemblage(occ::DataFrames.DataFrame, coords; format::Symbol = :auto, sitecolumns::Bool = true,
-                    valuetype::Union{Nothing, Type{<:Real}} = nothing, xycols = nothing,
-                    verbose::Bool = true, kwargs...)
-    cm, onotes = _readcommatrix(occ; format, sitecolumns, valuetype)
-    coordmat, cnotes = _coordmatrix(coords; xycols)
+                    valuetype::Union{Nothing, Type{<:Real}} = nothing, xycols = nothing, sitecol = nothing,
+                    match_to_coords::Bool = true, verbose::Bool = true, kwargs...)
+    cm, onotes, generated = _readcommatrix(occ; format, sitecolumns, valuetype)
+    coordmat, coordnames, cnotes = _coordmatrix(coords; xycols, sitecol)
+    cm, coordmat, pairing = _aligncoords(cm, coordmat, coordnames, match_to_coords, generated)
     asm, anotes = _build(cm, coordmat; kwargs...)
-    verbose && _report("Assemblage", vcat(onotes, cnotes, _PAIRING_NOTE, anotes), _ASSEMBLAGE_KEYWORDS)
+    verbose && _report("Assemblage", vcat(onotes, cnotes, pairing, anotes), _ASSEMBLAGE_KEYWORDS)
     asm
 end
 
@@ -124,24 +140,22 @@ end
 Assemblage(occ::AbstractMatrix, coords, sites::Vector{<:AbstractString}, species::Vector{<:AbstractString}; sitecolumns = true, kwargs...) =
     Assemblage(ComMatrix(occ, species, sites; sitecolumns = sitecolumns), coords; kwargs...)
 
-function Assemblage(occ::ComMatrix, coords; xycols = nothing, verbose::Bool = true, kwargs...)
-    coordmat, cnotes = _coordmatrix(coords; xycols)
+function Assemblage(occ::ComMatrix, coords; xycols = nothing, sitecol = nothing, match_to_coords::Bool = true,
+                    verbose::Bool = true, kwargs...)
+    coordmat, coordnames, cnotes = _coordmatrix(coords; xycols, sitecol)
+    occ, coordmat, pairing = _aligncoords(occ, coordmat, coordnames, match_to_coords, false)
     asm, anotes = _build(occ, coordmat; kwargs...)
-    verbose && _report("Assemblage", vcat(cnotes, _PAIRING_NOTE, anotes), "`xycols` or `cdtype`")
+    verbose && _report("Assemblage", vcat(cnotes, pairing, anotes), "`xycols`, `sitecol` or `cdtype`")
     asm
 end
 
 # returns (Assemblage, notes)
 function _build(occ::ComMatrix, coords::AbstractMatrix;
-        dropemptyspecies::Bool = false, dropemptysites::Bool = false, match_to_coords = true,
+        dropemptyspecies::Bool = false, dropemptysites::Bool = false,
         traits = DataFrames.DataFrame(name = speciesnames(occ)), sitestat = DataFrames.DataFrame(sites = sitenames(occ)),
         cdtype::coordstype = auto)
 
     size(coords, 1) == nsites(occ) || throw(DimensionMismatch("the occurrences have $(nsites(occ)) sites, but the coordinates have $(size(coords, 1)) rows; sites are paired with coordinate rows by position"))
-
-    if match_to_coords
-        occ, coords, sitestat = match_commat_coords(occ, coords, sitestat)
-    end
 
     loc, locnote = _createlocations(coords, cdtype, sitestat)
     nsp, nsi = nspecies(occ), nsites(occ)
@@ -245,7 +259,7 @@ matrix and `ComMatrix(; species, sites, abundances)` for vectors of records.
 """
 function ComMatrix(occ::DataFrames.DataFrame; format::Symbol = :auto, sitecolumns::Bool = true,
                    valuetype::Union{Nothing, Type{<:Real}} = nothing, verbose::Bool = true)
-    cm, notes = _readcommatrix(occ; format, sitecolumns, valuetype)
+    cm, notes, _ = _readcommatrix(occ; format, sitecolumns, valuetype)
     verbose && _report("ComMatrix", notes, _COMMATRIX_KEYWORDS)
     cm
 end
