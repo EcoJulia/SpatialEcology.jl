@@ -264,6 +264,16 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
         @test occurrences(asm_st) == occurrences(asm)
     end
 
+    @testset "no ambiguity with the generic table constructors" begin
+        # a 2-D Raster is an AbstractMatrix, so an `Assemblage(::Any, ::AbstractMatrix)`
+        # method would make `Assemblage(series, mask)` ambiguous
+        ext = Base.get_extension(SpatialEcology, :RastersExt)
+        constructors = filter(Test.detect_ambiguities(SpatialEcology, ext)) do (m1, m2)
+            m1.name in (:Assemblage, :ComMatrix) || m2.name in (:Assemblage, :ComMatrix)
+        end
+        @test isempty(constructors)
+    end
+
     @testset "default mask = full domain when no cells are missing" begin
         fullmask = Raster(trues(4, 5), (x, y))
         @test nsites(Assemblage(series)) == nsites(Assemblage(series, fullmask))
