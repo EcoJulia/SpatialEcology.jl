@@ -47,19 +47,39 @@ cellindices(rd::AnyRasterData) = rd.cellinds
 """
     traits(x)
 
-Return the dataframe of species traits defined in x (which is usually
-an `Assemblage` object)
+The species traits of `x` (usually an `Assemblage`), as a DataFrame with one row per
+species in the order of [`speciesnames`](@ref). It is the table `x` stores, not a
+copy, so columns added to it are kept; [`addtraits!`](@ref) adds them by joining.
+
+Its first column, `name`, shows the species names stored in the community matrix and
+is read-only: rename species with [`speciesnames!`](@ref). As the rows must stay in
+species order, sorting the table or adding or deleting rows in place throws;
+`sort(traits(x), col)` returns a sorted copy.
 """
-traits(occ::SEThings) = occ.traits
+traits(occ::SEThings) = (_repairspecies!(occ); occ.traits)
 traits(asm::SEAssemblage) = traits(asm.occ)
 
-places(asm::SEAssemblage) = asm.site
+places(asm::SEAssemblage) = (_repairsites!(asm); asm.site)
 things(asm::SEAssemblage) = asm.occ
 
 """
     sitestats(asm)
+
+The site statistics of `asm`, as a DataFrame with one row per site in the order of
+[`sitenames`](@ref). Its first column, `sites`, shows the site names and is
+read-only, like the `name` column of the [`traits`](@ref): rename sites with
+[`sitenames!`](@ref). [`addsitestats!`](@ref) adds columns.
 """
-sitestats(asm::SEAssemblage) = asm.site.sitestats
+sitestats(asm::SEAssemblage) = (_repairsites!(asm); asm.site.sitestats)
+
+# The tables, and the names they show, live in the full objects; a view repairs
+# its parent, whose columns its SubDataFrame reads.
+_repairspecies!(occ::SpeciesData) = _repairnames!(occ.traits, :name, occ.commatrix.speciesnames, "species")
+_repairspecies!(occ::SubSpeciesData) =
+    _repairnames!(parent(occ.traits), :name, parent(occ.commatrix.speciesnames), "species")
+_repairsites!(asm::Assemblage) = _repairnames!(asm.site.sitestats, :sites, asm.occ.commatrix.sitenames, "site")
+_repairsites!(asm::SubAssemblage) =
+    _repairnames!(parent(asm.site.sitestats), :sites, parent(asm.occ.commatrix.sitenames), "site")
 
 """
     traitnames(asm)
@@ -91,32 +111,14 @@ occurrences(cm::AbstractComMatrix) = cm.occurrences
 #--------------------------------------------------------------------------
 # Renaming species and sites (EcoBase's thingnames!/placenames!)
 #
-# An Assemblage holds each set of names twice: species in the ComMatrix and in the
-# `name` column of the traits, sites in the ComMatrix and in the `sites` column of
-# the sitestats. Renaming changes both, and gives each its own vector.
+# The community matrix stores the names; the `name` column of the traits and the
+# `sites` column of the sitestats are read-only views of them (see Names.jl).
+# Renaming overwrites the matrix's vectors in place, so those columns, and views
+# taken earlier, show the new names.
 
 const speciesnames! = thingnames!
 const sitenames! = placenames!
 
-# The new names as a fresh Vector{String}, after checking that there is one per
-# species (or site), that none is missing and that no two are alike. Every
-# rename checks here before writing anything, so a failed one changes nothing.
-function _newnames(newnames::AbstractVector, n::Integer, what::AbstractString)
-    length(newnames) == n ||
-        throw(ArgumentError("expected $n $what names, got $(length(newnames))"))
-    any(ismissing, newnames) && throw(ArgumentError("$what names cannot be missing"))
-    names = String[string(x) for x in newnames]
-    seen, dups = Set{String}(), String[]
-    for nm in names
-        nm in seen ? push!(dups, nm) : push!(seen, nm)
-    end
-    isempty(dups) ||
-        throw(ArgumentError("$what names must be unique, but $(join(repr.(unique(dups)), ", ")) appear more than once"))
-    names
-end
-
-# The ComMatrix's vectors are overwritten in place, not replaced, because a
-# SubComMatrix holds views of them: views taken earlier then show the new names.
 function thingnames!(com::ComMatrix, newnames::AbstractVector)
     com.speciesnames .= _newnames(newnames, nspecies(com), "species")
     com
@@ -127,19 +129,14 @@ function placenames!(com::ComMatrix, newnames::AbstractVector)
     com
 end
 
-# The DataFrame columns are replaced instead. A SubDataFrame reads its parent's
-# columns when asked, so views still see the new names, and a `sites` column of
-# another type (an Int one, say) becomes a String one.
-function thingnames!(occ::SpeciesData, newnames::AbstractVector)
-    names = _newnames(newnames, nspecies(occ), "species")
-    thingnames!(occ.commatrix, names)      # copied into the ComMatrix's own vector
-    occ.traits[!, :name] = names
-    occ
-end
-
+thingnames!(occ::SpeciesData, newnames::AbstractVector) = (thingnames!(occ.commatrix, newnames); occ)
 placenames!(occ::SpeciesData, newnames::AbstractVector) = (placenames!(occ.commatrix, newnames); occ)
 
+# A Locations names its own sites until it joins an Assemblage; from then on the
+# Assemblage's community matrix names them.
 function placenames!(lo::Locations, newnames::AbstractVector)
+    lo.sitestats[!, :sites] isa ReadOnlyNames &&
+        throw(ArgumentError("these sites belong to an Assemblage, whose community matrix names them; rename them with sitenames!(asm, ...)"))
     lo.sitestats[!, :sites] = _newnames(newnames, nsites(lo), "site")
     lo
 end
@@ -158,9 +155,9 @@ renamed, so `"a" => "b", "b" => "a"` swaps two names. A function `f` is applied 
 every name. Names are stored as `String`s, must be unique and cannot be `missing`;
 if they are not, nothing is renamed.
 
-The names in the community matrix and the `name` column of the traits change
-together, and views of `asm` taken earlier show the new names. A view cannot be
-renamed itself: rename its parent.
+The names are stored once, in the community matrix, and the `name` column of the
+traits shows them, so both change together; views of `asm` taken earlier show the
+new names too. A view cannot be renamed itself: rename its parent.
 
 ```julia
 speciesnames!(asm, "sp1" => "Abies alba")
@@ -176,19 +173,14 @@ thingnames!(asm::Assemblage, newnames::AbstractVector) = (thingnames!(asm.occ, n
     sitenames!(f, asm)
 
 Rename the sites of an `Assemblage` (or a `ComMatrix`) in place, and return it.
-The forms and rules are those of [`speciesnames!`](@ref). The names in the
-community matrix and the `sites` column of the sitestats change together.
+The forms and rules are those of [`speciesnames!`](@ref). The names are stored in
+the community matrix, and the `sites` column of the sitestats shows them.
 
 ```julia
 sitenames!(s -> "plot_" * s, asm)
 ```
 """
-function placenames!(asm::Assemblage, newnames::AbstractVector)
-    _newnames(newnames, nsites(asm), "site")       # check before changing either copy
-    placenames!(asm.occ, newnames)
-    placenames!(asm.site, newnames)
-    asm
-end
+placenames!(asm::Assemblage, newnames::AbstractVector) = (placenames!(asm.occ, newnames); asm)
 
 const _HasThingNames = Union{ComMatrix, SpeciesData, Assemblage}
 const _HasPlaceNames = Union{ComMatrix, SpeciesData, Locations, Assemblage}
@@ -201,7 +193,7 @@ placenames!(x::_HasPlaceNames, p::Pair, ps::Pair...) = placenames!(x, _renamed(p
 thingnames!(x::_HasThingNames, d::AbstractDict) = thingnames!(x, _renamed(thingnames(x), d, "species"))
 placenames!(x::_HasPlaceNames, d::AbstractDict) = placenames!(x, _renamed(placenames(x), d, "site"))
 
-# A user-supplied `sites` column need not hold Strings.
+# A copy of the current names, to compute the new ones from.
 _currentnames(names) = String[string(n) for n in names]
 
 # The names after renaming each `old => new` in `ps`. Every old name is looked up
@@ -261,13 +253,16 @@ function addtraits!(asm::Assemblage, newtraits::DataFrames.DataFrame, species::S
     end
 
     jointraits = rename(newtraits, species => :name)
-    asm.occ.traits = replacingjoin(asm.occ.traits, jointraits, :name, "trait", makeunique = makeunique)
+    joined = replacingjoin(traits(asm), jointraits, :name, "trait", makeunique = makeunique)
+    _checkjoinrows(joined, jointraits, :name, species, speciesnames(asm), "species")
+    asm.occ.traits = _linknames!(joined, :name, commatrix(asm).speciesnames, "species")
     nothing
 end
 
 function addtraits!(asm::Assemblage, newtraits::AbstractVector, name::Union{String, Symbol})
+    Symbol(name) == :name && throw(ArgumentError("the `name` column of the traits shows the species names; rename species with speciesnames!"))
     length(newtraits) == nspecies(asm) || error("Cannot add a vector of length $(length(newtraits)) to an Assemblage with $(nspecies(asm)) species")
-    asm.occ.traits[!,Symbol(name)] = newtraits
+    traits(asm)[!,Symbol(name)] = newtraits
 end
 
 """
@@ -288,13 +283,28 @@ function addsitestats!(asm::Assemblage, newsites::DataFrames.DataFrame, sites::S
     end
 
     joinsites = rename(newsites, sites => :sites)
-    asm.site.sitestats = replacingjoin(asm.site.sitestats, joinsites, :sites, "site statistic", makeunique = makeunique)
+    joined = replacingjoin(sitestats(asm), joinsites, :sites, "site statistic", makeunique = makeunique)
+    _checkjoinrows(joined, joinsites, :sites, sites, sitenames(asm), "site")
+    asm.site.sitestats = _linknames!(joined, :sites, commatrix(asm).sitenames, "site")
     nothing
 end
 
 function addsitestats!(asm::Assemblage, newsites::AbstractVector, name::Union{String, Symbol})
+    Symbol(name) == :sites && throw(ArgumentError("the `sites` column of the sitestats shows the site names; rename sites with sitenames!"))
     length(newsites) == nsites(asm) || error("Cannot add a vector of length $(length(newsites)) to an Assemblage with $(nsites(asm)) sites")
-    asm.site.sitestats[!,Symbol(name)] = newsites
+    sitestats(asm)[!,Symbol(name)] = newsites
+end
+
+# A key that appears twice in the new table gives its species (or site) two rows in
+# the join; refuse that before anything is stored.
+function _checkjoinrows(joined, new, key::Symbol, userkey::Symbol, names, what::AbstractString)
+    DataFrames.nrow(joined) == length(names) && return nothing
+    known, counts = Set(names), Dict{String, Int}()
+    for k in new[!, key]
+        k isa AbstractString && k in known && (counts[k] = get(counts, k, 0) + 1)
+    end
+    dups = sort!([k for (k, c) in counts if c > 1])
+    throw(ArgumentError("the new table has more than one row for the $what $(join(repr.(dups), ", ")) in its `$userkey` column; give each $what one row"))
 end
 #
 # function assemblagejoin!(df1::AbstractDataFrame, df2::AbstractDataFrame, on_left::Symbol, on_right::Symbol)

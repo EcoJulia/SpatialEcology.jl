@@ -264,6 +264,26 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
         @test occurrences(asm_st) == occurrences(asm)
     end
 
+    @testset "a sites column in the sitestats names the sites" begin
+        islinked = SpatialEcology._islinked
+        named = DataFrame(sites = ["c$i" for i in 1:nsite], pca1 = ss.pca1)
+        a = Assemblage(series, mask; sitestats = named)
+        @test sitenames(a) == sitenames(commatrix(a)) == sitestats(a).sites == named.sites
+        @test islinked(sitestats(a).sites, commatrix(a).sitenames)
+        @test named.sites isa Vector{String}               # the caller's table is left alone
+        @test sitenames(asm) == string.(1:nsite)           # numbered without one
+        @test_throws ArgumentError Assemblage(series, mask; sitestats = DataFrame(sites = fill("x", nsite)))
+
+        tr = DataFrame(name = sp_names, mass = 1:3)
+        b = Assemblage(series, mask; traits = tr)
+        @test traits(b).mass == 1:3 && tr.name isa Vector{String}
+        @test islinked(traits(b).name, commatrix(b).speciesnames)
+        agg = coarsen(b, 2)
+        @test traits(agg).mass == 1:3
+        @test islinked(traits(agg).name, commatrix(agg).speciesnames)
+        @test islinked(sitestats(agg).sites, commatrix(agg).sitenames)
+    end
+
     @testset "default mask = full domain when no cells are missing" begin
         fullmask = Raster(trues(4, 5), (x, y))
         @test nsites(Assemblage(series)) == nsites(Assemblage(series, fullmask))

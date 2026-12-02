@@ -139,14 +139,14 @@ end
         @test speciesnames(asm) == newsp
         @test traits(asm).name == newsp
         @test speciesnames(things(asm)) == newsp
-        @test traits(asm).name !== commatrix(asm).speciesnames      # no shared vector
+        @test SE._islinked(traits(asm).name, commatrix(asm).speciesnames)   # one copy, shown by the table
 
         newsi = ["plot$i" for i in 1:nsites(asm)]
         @test sitenames!(asm, newsi) === asm
         @test sitenames(asm) == newsi
         @test sitestats(asm).sites == newsi
         @test sitenames(things(asm)) == newsi
-        @test sitestats(asm).sites !== commatrix(asm).sitenames
+        @test SE._islinked(sitestats(asm).sites, commatrix(asm).sitenames)
 
         # the new names work wherever names do
         @test speciesnames(view(asm, species = ["Corylus avellana"])) == ["Corylus avellana"]
@@ -176,8 +176,8 @@ end
 
         # whatever comes in is stored as String
         speciesnames!(asm, split("a b c d e"))
-        @test speciesnames(asm) isa Vector{String}
-        @test traits(asm).name isa Vector{String}
+        @test speciesnames(asm) isa AbstractVector{String}
+        @test traits(asm).name isa AbstractVector{String}
         speciesnames!(asm, [:v, :w, :x, :y, :z])
         @test speciesnames(asm) == ["v", "w", "x", "y", "z"]
     end
@@ -238,11 +238,184 @@ end
         @test traits(asm).name == speciesnames(asm) == ["sp$i" for i in 1:nspecies(asm)]
     end
 
-    @testset "sitenames! makes a non-String sites column a String one" begin
+    @testset "a non-String sites column is stored as Strings" begin
         gc = reduce(vcat, [Float64[x y] for x in 0.0:2.0 for y in 0.0:2.0])
         asm = Assemblage(trues(2, 9), gc, string.(1:9), ["a", "b"]; sitestat = DataFrame(sites = 1:9))
+        @test sitestats(asm).sites == string.(1:9)
+        @test eltype(sitestats(asm).sites) == String
         sitenames!(asm, string.('a':'i'))
         @test sitestats(asm).sites == string.('a':'i')
         @test eltype(sitestats(asm).sites) == String
+    end
+
+    @testset "one copy of the names (#107)" begin
+        # Every getter shows the community matrix's names, and the name columns of the
+        # tables are read-only views of the matrix's own vectors, placed first.
+        function onecopy(asm)
+            cm = commatrix(asm)
+            sp, si = speciesnames(cm), sitenames(cm)
+            speciesnames(asm) == speciesnames(things(asm)) == sp == traits(asm).name &&
+                sitenames(asm) == sitenames(things(asm)) == sitenames(places(asm)) == si == sitestats(asm).sites &&
+                SE._islinked(traits(asm).name, cm.speciesnames) &&
+                SE._islinked(sitestats(asm).sites, cm.sitenames) &&
+                names(traits(asm))[1] == "name" && names(sitestats(asm))[1] == "sites"
+        end
+
+        @testset "every write path keeps one copy" begin
+            asm = makeasm(rng)
+            @test onecopy(asm)
+            addtraits!(asm, DataFrame(sp = reverse(speciesnames(asm)), mass = 1.0:nspecies(asm)), :sp)
+            addtraits!(asm, collect(1:nspecies(asm)), :score)
+            addsitestats!(asm, DataFrame(plot = sitenames(asm), elev = 1.0:nsites(asm)), :plot)
+            addsitestats!(asm, collect(1:nsites(asm)), :cover)
+            @test onecopy(asm)
+            speciesnames!(uppercase, asm)
+            sitenames!(s -> "plot" * s, asm)
+            speciesnames!(asm, "SP1" => "first")
+            sitenames!(asm, Dict("plot1" => "p1"))
+            @test onecopy(asm)
+            @test traits(asm).name[1] == "first" && sitestats(asm).sites[1] == "p1"
+            @test onecopy(copy(asm))
+            @test onecopy(copy(view(asm, species = 2:4, sites = 3:20)))
+            @test onecopy(Assemblage(asm))
+            @test onecopy(coarsen(asm, 2))
+            r = matrixrandomizer(asm)
+            @test onecopy(rand(r))
+            @test onecopy(rand!(r))
+
+            gc = reduce(vcat, [Float64[x y] for x in 0.0:5.0 for y in 0.0:5.0])
+            mat = zeros(Bool, 4, size(gc, 1)); mat[1, 1] = mat[2, 5] = mat[2, 7] = true
+            a = Assemblage(mat, gc, string.(1:size(gc, 1)), ["a", "b", "c", "d"];
+                           traits = DataFrame(name = ["a", "b", "c", "d"], mass = 1:4),
+                           dropemptyspecies = true, dropemptysites = true)
+            @test onecopy(a)
+            @test traits(a).mass == [1, 2] && sitenames(a) == ["1", "5", "7"]
+        end
+
+        @testset "nothing can split the copies" begin
+            asm = makeasm(rng)
+            addtraits!(asm, collect(nspecies(asm):-1:1), :mass)
+            addsitestats!(asm, collect(nsites(asm):-1:1), :elev)
+            sp, si = copy(speciesnames(asm)), copy(sitenames(asm))
+            tr, ss = copy(traits(asm)), copy(sitestats(asm))
+            unchanged() = speciesnames(asm) == sp && sitenames(asm) == si &&
+                          traits(asm) == tr && sitestats(asm) == ss && onecopy(asm)
+
+            @test_throws ArgumentError speciesnames(asm)[1] = "x"
+            @test_throws ArgumentError sitenames(asm)[1] = "x"
+            @test_throws ArgumentError speciesnames(asm) .= "x"
+            @test_throws ArgumentError sort!(speciesnames(asm), rev = true)
+            @test_throws ArgumentError traits(asm).name[1] = "x"
+            @test_throws ArgumentError traits(asm)[1, :name] = "x"
+            @test_throws ArgumentError sitestats(asm)[1, :sites] = "x"
+            @test_throws ArgumentError sort!(traits(asm), :mass)
+            @test_throws ArgumentError sort!(sitestats(asm), :elev)
+            @test_throws ArgumentError deleteat!(traits(asm), 1)
+            @test_throws ArgumentError filter!(:elev => >(3), sitestats(asm))
+            @test_throws ArgumentError empty!(traits(asm))
+            @test_logs (:error, r"column :name") (@test_throws ArgumentError push!(traits(asm), ("new", 0)))
+            @test_throws ArgumentError addtraits!(asm, reverse(sp), :name)
+            @test_throws ArgumentError addsitestats!(asm, reverse(si), :sites)
+            # a key given twice would give its species or site two rows
+            @test_throws ArgumentError addtraits!(asm, DataFrame(sp = [sp; sp[1]], m = 1:length(sp)+1), :sp)
+            @test_throws ArgumentError addsitestats!(asm, DataFrame(s = [si; si[2]], m = 1:length(si)+1), :s)
+            @test unchanged()
+        end
+
+        @testset "a replaced name column is put back" begin
+            asm = makeasm(rng)
+            traits(asm).name = reverse(speciesnames(asm))
+            @test_logs (:warn, r"cannot be replaced") traits(asm)
+            @test onecopy(asm)
+            sitestats(asm).sites .= "x"
+            @test_logs (:warn, r"cannot be replaced") sitestats(asm)
+            @test onecopy(asm)
+            select!(sitestats(asm), Not(:sites))
+            @test_logs (:warn, r"cannot be replaced") places(asm)
+            @test onecopy(asm)
+            select!(traits(asm), Not(:name))
+            @test_logs (:warn, r"cannot be replaced") @test asm[:name] == speciesnames(asm)
+            # a column moved away from the front is moved back without a fuss
+            addtraits!(asm, collect(1:nspecies(asm)), :score)
+            select!(traits(asm), :score, :name)
+            @test_logs traits(asm)
+            @test onecopy(asm)
+            # a view repairs its parent
+            v = view(asm, species = 1:2)
+            traits(asm).name = reverse(speciesnames(asm))
+            @test_logs (:warn, r"cannot be replaced") traits(v)
+            @test traits(v).name == speciesnames(v)
+            @test onecopy(asm)
+        end
+
+        @testset "views show their parent's names and cannot write them" begin
+            asm = makeasm(rng)
+            v = view(asm, species = [1, 3, 4], sites = 2:10)
+            vv = view(v, species = [3, 1], sites = 2:4)
+            speciesnames!(asm, ["a", "b", "c", "d", "e"])
+            sitenames!(asm, ["s$i" for i in 1:nsites(asm)])
+            for w in (v, vv)
+                @test speciesnames(w) == traits(w).name == speciesnames(commatrix(w)) == speciesnames(things(w))
+                @test sitenames(w) == sitestats(w).sites == sitenames(things(w)) == sitenames(places(w))
+            end
+            @test speciesnames(vv) == ["d", "a"]
+            @test sitenames(vv) == ["s3", "s4", "s5"]
+            @test_throws ArgumentError traits(v).name[1] = "x"
+            @test_throws ArgumentError speciesnames(vv)[1] = "x"
+            @test_throws ArgumentError sitestats(vv)[1, :sites] = "x"
+            @test_throws ArgumentError sitenames(places(vv))[1] = "x"
+            @test speciesnames(asm) == ["a", "b", "c", "d", "e"]
+        end
+
+        @testset "the constructors check the names" begin
+            gc = reduce(vcat, [Float64[x y] for x in 0.0:2.0 for y in 0.0:2.0])
+            mat = trues(2, 9)
+            @test_throws ArgumentError ComMatrix(mat, ["a", "a"], string.(1:9))
+            @test_throws ArgumentError ComMatrix(mat, ["a", "b"], fill("s", 9))
+            @test_throws ArgumentError commatrix(makeasm(rng))[[1, 1], :]
+            @test_throws ArgumentError Assemblage(mat, gc, string.(1:9), ["a", "a"])
+            @test_throws ArgumentError Assemblage(mat, gc, string.(1:9), ["a", "b"]; traits = DataFrame(name = ["b", "a"]))
+            @test_throws ArgumentError Assemblage(mat, gc, string.(1:9), ["a", "b"]; sitestat = DataFrame(sites = string.(9:-1:1)))
+            @test_throws ArgumentError Assemblage(mat, gc, string.(1:9), ["a", "b"]; sitestat = DataFrame(sites = [1:8; missing]))
+            @test_throws ArgumentError SE.Locations(SE.GridData(gc), DataFrame(sites = fill("s", 9)))
+
+            # an Int sites column that matches is stored as Strings
+            a = Assemblage(mat, gc, string.(1:9), ["a", "b"]; sitestat = DataFrame(elev = 1:9, sites = 1:9))
+            @test sitestats(a).sites == string.(1:9)
+            @test sitestatnames(a) == ["sites", "elev"]
+            @test onecopy(a)
+
+            # a traits table without names gets them, and the caller's tables are left alone
+            df = DataFrame(mass = [1.0, 2.0])
+            a = Assemblage(mat, gc, string.(1:9), ["a", "b"]; traits = df)
+            @test traitnames(a) == ["name", "mass"] && onecopy(a)
+            @test names(df) == ["mass"] && traits(a) !== df
+            df = DataFrame(name = ["a", "b"], mass = [1.0, 2.0])
+            a = Assemblage(mat, gc, string.(1:9), ["a", "b"]; traits = df)
+            traits(a).mass .= 0
+            @test df.name isa Vector{String} && df.mass == [1.0, 2.0]
+
+            # a table already showing another assemblage's names is refused
+            b = Assemblage(mat, gc, string.(1:9), ["c", "d"])
+            @test_throws ArgumentError Assemblage(places(a), things(b))
+            @test_throws ArgumentError SE.SpeciesData(commatrix(b), traits(a))
+            @test_throws ArgumentError SE.Locations(SE.GridData(gc), sitestats(a))
+            @test onecopy(Assemblage(copy(places(a)), things(b)))
+            @test onecopy(Assemblage(mat, gc, string.(1:9), ["c", "d"]; traits = traits(b)))
+        end
+
+        @testset "a Locations names its own sites until it joins an Assemblage" begin
+            gc = reduce(vcat, [Float64[x y] for x in 0.0:2.0 for y in 0.0:2.0])
+            lo = SE.Locations(SE.GridData(gc), DataFrame(elev = 1:9))
+            @test sitenames(lo) == string.(1:9)
+            sitenames!(lo, string.('a':'i'))
+            @test sitenames(lo) == string.('a':'i')
+            @test_throws ArgumentError sitenames(lo)[1] = "x"
+            asm = Assemblage(lo, SE.SpeciesData(ComMatrix(trues(2, 9), ["x", "y"], string.('a':'i')), DataFrame(mass = [1, 2])))
+            @test onecopy(asm)
+            @test_throws ArgumentError sitenames!(places(asm), string.(1:9))
+            sitenames!(asm, string.(1:9))
+            @test sitenames(lo) == string.(1:9)
+        end
     end
 end
