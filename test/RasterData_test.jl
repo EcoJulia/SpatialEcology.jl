@@ -3,6 +3,7 @@ using SpatialEcology
 using Rasters
 using DataFrames
 using Random
+using Statistics
 using RecipesBase
 using EcoBase
 # lookup traits used to build corner- and end-anchored rasters below;
@@ -308,6 +309,110 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
                           [1.5 10.5; 2.5 10.5; 1.5 11.5])
         @test getcoords(places(gasm)) isa SpatialEcology.GridData
         @test crs(gasm) === nothing
+    end
+
+    @testset "raster covariates as sitestats" begin
+        fresh() = Assemblage(series, mask)
+        c = coordinates(fresh())
+        elev = Raster([10.0i + j for i in 1:4, j in 1:5], (x, y); name = :elev)
+        # half-size cells, four to a domain cell, each holding x + 10y at its own
+        # centre; Y runs north-up, the opposite way to the domain's
+        fine = Raster([xx + 10yy for xx in 0.75:0.5:4.25, yy in 5.25:-0.5:0.75],
+                      (X(0.75:0.5:4.25), Y(5.25:-0.5:0.75)); name = :fine)
+
+        @testset "the domain's own grid" begin
+            a = fresh()
+            addsitestats!(a, elev)
+            @test sitestats(a).elev == elev[cellindices(a)]
+            addsitestats!(a, permutedims(elev, (Y, X)), :elev_yx)
+            @test sitestats(a).elev_yx == sitestats(a).elev
+            ncols = length(sitestatnames(a))
+            addsitestats!(a, 2 .* elev, :elev)          # re-running replaces
+            @test length(sitestatnames(a)) == ncols
+            @test sitestats(a).elev == 2 .* elev[cellindices(a)]
+        end
+
+        @testset "a finer covariate is summarised over each site's cell" begin
+            a = fresh()
+            addsitestats!(a, fine)
+            @test sitestats(a).fine ≈ c[:, 1] .+ 10 .* c[:, 2]
+            addsitestats!(a, fine, :range; fun = v -> maximum(v) - minimum(v))
+            @test all(≈(5.5), sitestats(a).range)
+            addsitestats!(a, fine, :n; fun = length)
+            @test all(==(4), sitestats(a).n)
+        end
+
+        @testset "missing covariate cells are skipped" begin
+            a = fresh()
+            A = copy(parent(fine))
+            A[1:2, :] .= -9999.0          # all of the domain's x = 1 column
+            A[3, end] = -9999.0           # one of the four cells over the site at (2, 1)
+            addsitestats!(a, Raster(A, dims(fine); missingval = -9999.0), :gaps)
+            gaps = sitestats(a).gaps
+            @test all(ismissing, gaps[c[:, 1] .== 1])
+            k = findfirst(i -> c[i, 1] == 2 && c[i, 2] == 1, 1:nsite)
+            @test gaps[k] ≈ mean([2.25 + 7.5, 1.75 + 12.5, 2.25 + 12.5])
+            rest = setdiff(findall(c[:, 1] .> 1), k)
+            @test gaps[rest] ≈ c[rest, 1] .+ 10 .* c[rest, 2]
+        end
+
+        @testset "sites off the covariate get missing" begin
+            a = fresh()
+            addsitestats!(a, elev[X(1:2)], :part)
+            west = c[:, 1] .<= 2
+            @test all(ismissing, sitestats(a).part[.!west])
+            @test sitestats(a).part[west] == elev[cellindices(a)][west]
+        end
+
+        @testset "a coarser covariate is read under each site's centre" begin
+            a = fresh()
+            coarse = Raster([xx + 10yy for xx in 1.5:2.0:3.5, yy in 1.5:2.0:5.5],
+                            (X(1.5:2.0:3.5), Y(1.5:2.0:5.5)); name = :coarse)
+            addsitestats!(a, coarse)
+            block(v) = v <= 2 ? 1.5 : v <= 4 ? 3.5 : 5.5
+            @test sitestats(a).coarse ≈ block.(c[:, 1]) .+ 10 .* block.(c[:, 2])
+        end
+
+        @testset "raster covariates on GridData and PointData sites" begin
+            com = ComMatrix(Bool[1 0 1 0; 0 1 1 1], ["a", "b"], ["s1", "s2", "s3", "s4"])
+            g = Assemblage(com, [1.0 1.0; 2.0 1.0; 1.0 2.0; 3.0 3.0])
+            @test getcoords(places(g)) isa SpatialEcology.GridData
+            addsitestats!(g, fine)
+            @test sitestats(g).fine ≈ coordinates(g)[:, 1] .+ 10 .* coordinates(g)[:, 2]
+
+            p = Assemblage(com, [1.1 1.2; 2.1 0.9; 9.0 9.0; 3.3 2.9]; cdtype = SpatialEcology.pointdata)
+            @test getcoords(places(p)) isa SpatialEcology.PointData
+            addsitestats!(p, fine)          # each point takes the cell it lies in
+            v = sitestats(p).fine
+            @test ismissing(v[3])           # off the raster
+            @test v[[1, 2, 4]] ≈ [1.25 + 12.5, 2.25 + 7.5, 3.25 + 27.5]
+        end
+
+        @testset "a RasterStack adds a column per layer" begin
+            a = fresh()
+            addsitestats!(a, RasterStack((e = elev, e2 = 2 .* elev)))
+            @test sitestats(a).e == elev[cellindices(a)]
+            @test sitestats(a).e2 == 2 .* sitestats(a).e
+        end
+
+        @testset "a CRS mismatch is an error" begin
+            c4326(r) = Rasters.setcrs(r, EPSG(4326))
+            pasm = Assemblage(RasterSeries(c4326.(ranges), (; name = sp_names)), c4326(mask))
+            other = Rasters.setcrs(elev, EPSG(3857))
+            @test_throws ArgumentError addsitestats!(pasm, other)
+            @test !("elev" in sitestatnames(pasm))
+            addsitestats!(pasm, other; checkcrs = false)
+            addsitestats!(pasm, c4326(elev), :same)
+            addsitestats!(pasm, elev, :nocrs)       # an unknown CRS is not checked
+            @test sitestats(pasm).elev == sitestats(pasm).same == sitestats(pasm).nocrs
+        end
+
+        @testset "rasters that cannot become sitestats" begin
+            a = fresh()
+            @test_throws ArgumentError addsitestats!(a, Raster(rand(4, 5), (x, y)))                      # no name
+            @test_throws ArgumentError addsitestats!(a, Raster(rand(4, 5, 2), (x, y, Band(1:2))), :b)   # 3-D
+            @test_throws ArgumentError addsitestats!(a, Raster(rand(4), (x,)), :b)                       # 1-D
+        end
     end
 
     @testset "show" begin
