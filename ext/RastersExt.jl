@@ -164,13 +164,17 @@ function _assemblage(layers, sp_names, mask;
     end
     occ = SparseArrays.sparse(reduce(hcat, cols)')   # n_species × n_sites
 
-    site_ids = string.(1:n_site)
+    # A `sites` column in the given sitestats names the sites; otherwise they are
+    # numbered. The tables are copied, as the assemblage turns their `name` and
+    # `sites` columns into views of its community matrix's names.
+    ss = isempty(sitestats) ? DataFrame() : copy(sitestats)
+    site_ids = "sites" in names(ss) && nrow(ss) == n_site ?
+        SE._newnames(ss.sites, n_site, "site") : string.(1:n_site)
+    "sites" in names(ss) || (ss[!, :sites] = site_ids)
+
     commat   = ComMatrix{Bool}(occ, string.(sp_names), site_ids)
     spdata   = SpeciesData(commat,
-                   isempty(traits) ? DataFrame(name = string.(sp_names)) : traits)
-
-    ss = isempty(sitestats) ? DataFrame() : copy(sitestats)
-    "sites" in names(ss) || (ss[!, :sites] = site_ids)
+                   isempty(traits) ? DataFrame(name = string.(sp_names)) : copy(traits))
 
     Assemblage(Locations(RasterData(maskc), ss), spdata)
 end

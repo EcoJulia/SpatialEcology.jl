@@ -49,7 +49,7 @@ end
 # TODO not sure this is necessary anymore - perhaps remove, or update with a string (for names)
 
 # creating views
-view(occ::SEThings; species = 1:nspecies(occ), sites = 1:nsites(occ)) = SubSpeciesData(view(occ.commatrix, sites = sites, species = species), view(occ.traits,species, :))
+view(occ::SEThings; species = 1:nspecies(occ), sites = 1:nsites(occ)) = SubSpeciesData(view(occ.commatrix, sites = sites, species = species), view(traits(occ), species, :))
 # The SELocations things are missing as of yet - need to go by the dropbyindex functionality
 # `species`/`sites` take what `asindices` takes (positions, Bool masks, names; names
 # that are not found are skipped), plus `:`. A single species or site gives a
@@ -84,8 +84,8 @@ end
  function view(asm::SEAssemblage{D}; species = 1:nspecies(asm), sites = 1:nsites(asm), dropsites = false, dropspecies = false, dropempty = false) where D
     sit = asindices(sites, sitenames(asm))
     spec = asindices(species, speciesnames(asm))
-    occ = view(asm.occ, species = spec, sites = sit)
-    site = view(asm.site, sit)
+    occ = view(things(asm), species = spec, sites = sit)
+    site = view(places(asm), sit)
 
     if dropsites || dropempty
         hasspecies = occupied(occ)
@@ -102,10 +102,12 @@ end
 
 Assemblage(assm::SubAssemblage) = copy(assm)
 
-copy(asm::SEAssemblage) = Assemblage(copy(asm.site), copy(asm.occ))
+# The copied tables hold plain name columns, which the constructors check against
+# the copied community matrix and turn into views of its names.
+copy(asm::SEAssemblage) = Assemblage(copy(places(asm)), copy(things(asm)))
 copy(pd::SEPoints) = PointData(copy(pd.coords))
 copy(com::AbstractComMatrix) = com[:, :]
-copy(occ::SEThings) = SpeciesData(copy(occ.commatrix), my_dataframe_copy(occ.traits))
+copy(occ::SEThings) = SpeciesData(copy(occ.commatrix), my_dataframe_copy(traits(occ)))
 copy(lo::SELocations) = Locations(copy(lo.coords), my_dataframe_copy(lo.sitestats))
 
 function copy(gd::SEGrid)

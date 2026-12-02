@@ -92,8 +92,9 @@ end
 
 function dropspecies!(occ::SpeciesData)
   occur = occurring(occ)
+  kept = traits(occ)[occur, :]       # a copy, its `name` column too
   occ.commatrix = occ.commatrix[occur, :]
-  occ.traits = occ.traits[occur,:]
+  occ.traits = _linknames!(kept, :name, occ.commatrix.speciesnames, "species")
 end
 
 function dropbyindex!(site::Locations{PointData}, indicestokeep)

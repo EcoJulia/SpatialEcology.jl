@@ -9,9 +9,9 @@ macro forward_func(ex, fs)
     nothing)
 end
 
-@forward_func SEAssemblage.occ nthings, nplaces, occupancy, richness, nrecords, thingnames
+# Both kinds of names come from the community matrix, which stores them.
+@forward_func SEAssemblage.occ nthings, nplaces, occupancy, richness, nrecords, thingnames, placenames
 @forward_func SEThings.commatrix nthings, nplaces, thingnames, placenames, occupancy, richness, nrecords, occurring, occupied
-@forward_func SEAssemblage.site placenames
 
 
 #--------------------------------------------------------------------------
@@ -104,17 +104,25 @@ placeoccurrences(com::AbstractComMatrix, idx) = placeoccurrences(occurrences(com
 const speciesnames = thingnames
 
 """
-    speciesnames(com)
+    speciesnames(x)
+
+The names of the species in `x` (an `Assemblage`, a `ComMatrix`, or a view of
+either), in order, as a read-only vector of `String`s. It is a view of the names
+stored in the community matrix, not a copy, so it shows later renames; `copy` it to
+get a `Vector{String}` of your own. Rename species with [`speciesnames!`](@ref).
 """
-thingnames(com::AbstractComMatrix) = com.speciesnames
+thingnames(com::AbstractComMatrix) = ReadOnlyNames(com.speciesnames)
 
 const sitenames = placenames
 
 """
-    sitenames(com)
+    sitenames(x)
+
+The names of the sites in `x`, in order, as a read-only vector of `String`s; see
+[`speciesnames`](@ref). Rename sites with [`sitenames!`](@ref).
 """
-placenames(com::AbstractComMatrix) = com.sitenames
-placenames(sd::SELocations) = sd.sitestats[:,:sites]
+placenames(com::AbstractComMatrix) = ReadOnlyNames(com.sitenames)
+placenames(sd::SELocations) = _readonly(sd.sitestats[!, :sites])
 
 """
     sitetotals(com)
@@ -214,6 +222,7 @@ sites as columns. Each index can be a position, a range or vector of positions,
 A single species in a single site returns the value. Any other selection returns a
 new `ComMatrix` with the selected species and sites and their names, so
 `com[1:3, 1]` is a 3×1 `ComMatrix`; for a plain vector use `getspecies`/`getsite`.
+Names must be unique, so selecting a species or site twice is an `ArgumentError`.
 Use `view` (or `@view com[species, sites]`) to get a `SubComMatrix` instead of a copy.
 An unknown name throws an `ArgumentError`.
 """
@@ -256,10 +265,10 @@ Base.lastindex(com::AbstractComMatrix, d) = size(com, d)
 getindex(site::SELocations, inds) = copy(view(site, inds))
 
 function getindex(com::SEAssemblage, ind::Symbol)
-    if ind in propertynames(com.site.sitestats)
-        return com.site.sitestats[:,ind]
-    elseif ind in propertynames(com.occ.traits)
-        return com.occ.traits[:,ind]
+    if ind in propertynames(sitestats(com))
+        return sitestats(com)[:,ind]
+    elseif ind in propertynames(traits(com))
+        return traits(com)[:,ind]
     else
         error("No such name in traits or sitestats")
     end
@@ -268,10 +277,10 @@ end
 getindex(com::SEAssemblage, ::Colon, ind::Symbol) = getindex(com, ind)
 
 function getindex(com::SEAssemblage, ::typeof(!), ind::Symbol)
-    if ind in propertynames(com.site.sitestats)
-        return com.site.sitestats[!,ind]
-    elseif ind in propertynames(com.occ.traits)
-        return com.occ.traits[!,ind]
+    if ind in propertynames(sitestats(com))
+        return sitestats(com)[!,ind]
+    elseif ind in propertynames(traits(com))
+        return traits(com)[!,ind]
     else
         error("No such name in traits or sitestats")
     end

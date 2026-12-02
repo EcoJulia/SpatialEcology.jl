@@ -27,7 +27,6 @@ mutable struct Bbox
     ymax::Number
 end
 
-# Do I need sitenames here? I think so, they should match those in sitestats, and be separate
 mutable struct PointData <: SEPoints
     coords::Matrix{Float64}
 end
@@ -64,8 +63,12 @@ RasterData(mask) = RasterData(mask, findall(mask))
 mutable struct Locations{T<:Union{GridData, PointData, RasterData}} <: SELocations{T}
     coords::T
     sitestats::DataFrames.DataFrame
+    # The `sites` column names the sites until the Locations joins an Assemblage,
+    # whose community matrix names them from then on. It is stored as Strings and
+    # added (numbering the sites) if the table has none.
     function Locations{T}(coords, sitestats = DataFrames.DataFrame(sites = string.(1:nsites(coords)))) where T
         DataFrames.nrow(sitestats) == nsites(coords) || throw(DimensionMismatch("Wrong number of rows in sitestat")) # a little check for the right number
+        _ownnames!(sitestats, :sites, "site")
         new(coords, sitestats)
     end
 end
@@ -85,22 +88,30 @@ mutable struct ComMatrix{D} <: AbstractComMatrix{D}
     speciesnames::Vector{String}
     sitenames::Vector{String}
     # Names are stored as String whatever AbstractString they arrive as (CSV.jl
-    # reads DataStrings), as EcoBase's thingnames/placenames promise.
+    # reads DataStrings), as EcoBase's thingnames/placenames promise, and must be
+    # unique. These are the only copy of the names: an Assemblage's traits and
+    # sitestats show them through read-only views (see Names.jl).
     # A SparseMatrixCSC{D, Int} is taken over without a copy (its stored zeros are
     # dropped in place); other sparse matrices are converted.
     function ComMatrix{D}(occ::SparseArrays.AbstractSparseMatrixCSC{D}, spn::AbstractVector{<:AbstractString}, sin::AbstractVector{<:AbstractString}) where {D}
+        spn, sin = String.(spn), String.(sin)
+        _checkunique(spn, "species")
+        _checkunique(sin, "site")
         W = occ isa SparseMatrixCSC{D, Int} ? OccMatrix(occ) : OccMatrix(SparseMatrixCSC{D, Int}(occ))
         transposed(W)   # build the transpose up front, so the first species query is fast
-        new(W, String.(spn), String.(sin))
+        new(W, spn, sin)
     end
 end
 
-# likewise, do I need a speciesnames here? Should traits have a :series field (like now) or all matching be done on the speciesnames?
+# The `name` column of the traits is a read-only view of the community matrix's
+# species names. A `name` column the table already has must hold the same names in
+# the same order; one is added if it has none. The table itself is taken over, not copied.
 mutable struct SpeciesData{D} <: SEThings{D}
     commatrix::ComMatrix{D}
     traits::DataFrames.DataFrame
     function SpeciesData{D}(commatrix::ComMatrix{D}, traits::DataFrames.DataFrame) where D <: Real
         DataFrames.nrow(traits) ==  nspecies(commatrix) || throw(DimensionMismatch("Wrong number of species in traits"))
+        _linknames!(traits, :name, commatrix.speciesnames, "species")
         new(commatrix, traits)
     end
 end
@@ -115,10 +126,12 @@ mutable struct Assemblage{D<:Real, P<:Locations} <: SEAssemblage{D, SpeciesData{
     site::P
     occ::SpeciesData{D}
 
-    # inner constructor
+    # inner constructor. From here on the community matrix names the sites: the
+    # `sites` column of the sitestats, which must hold the same names in the same
+    # order, becomes a read-only view of its site names.
     function Assemblage{D, P}(site::P, occ::SpeciesData{D}) where {P <: SELocations, D <: Real}
         size(occurrences(occ), 2) == size(coordinates(site), 1) || error("Length mismatch between occurrence matrix and coordinates")
-        #TODO activate this # sitenames(occ) == sitenames(site) || error("sitenames do not match") #I need a constructor that matches them up actively
+        _linknames!(site.sitestats, :sites, occ.commatrix.sitenames, "site")
         new(site, occ)
     end
 end

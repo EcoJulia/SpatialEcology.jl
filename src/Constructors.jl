@@ -36,6 +36,9 @@ function Assemblage(occ::ComMatrix, coords::AbstractMatrix;
       traits = DataFrames.DataFrame(name = speciesnames(occ)), sitestat = DataFrames.DataFrame(sites = sitenames(occ)),
       cdtype::coordstype = auto)
 
+    # The assemblage gets tables of its own: its `name` and `sites` columns become
+    # views of the community matrix's names, which must not reach the caller's tables.
+    traits, sitestat = copy(traits), copy(sitestat)
     if match_to_coords
         occ, coords, sitestat = match_commat_coords(occ, coords, sitestat)
     end

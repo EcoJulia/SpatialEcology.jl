@@ -67,8 +67,8 @@ import SpatialEcology: places, things   # imported from EcoBase, not re-exported
     @testset "views by name with non-String names" begin
         subnames(n) = [SubString("x$i", 2) for i in 1:n]
         a = Assemblage(ComMatrix{Bool}(sparse(mat), subnames(6), subnames(nsite)), gc)
-        @test speciesnames(a) isa Vector{String}
-        @test sitenames(a) isa Vector{String}
+        @test speciesnames(a) isa AbstractVector{String}
+        @test sitenames(a) isa AbstractVector{String}
 
         @test speciesnames(view(a, species = subnames(2))) == ["1", "2"]
         v = view(a, species = ["2", "1"])
@@ -86,8 +86,8 @@ end
     occ = CSV.read(IOBuffer("site,abundance,species\ns1,1,sp_a\ns2,1,sp_a\ns2,1,sp_b\n"), DataFrame)
     coords = DataFrame(site = ["s1", "s2"], x = [0.0, 1.0], y = [0.0, 0.0])
     asm = Assemblage(occ, coords)
-    @test speciesnames(asm) isa Vector{String}
-    @test sitenames(asm) isa Vector{String}
+    @test speciesnames(asm) isa AbstractVector{String}
+    @test sitenames(asm) isa AbstractVector{String}
     @test speciesnames(view(asm, species = ["sp_a"])) == ["sp_a"]
     # selecting with the CSV column itself, whose elements are not Strings
     @test speciesnames(view(asm, species = occ.species[3:3])) == ["sp_b"]
