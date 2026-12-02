@@ -26,6 +26,7 @@ commatrix
 @sitestats
 addtraits!
 addsitestats!
+locatesites
 sitetotals
 speciestotals
 getspecies
