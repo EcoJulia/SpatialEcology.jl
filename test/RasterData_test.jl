@@ -411,7 +411,14 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
             a = fresh()
             @test_throws ArgumentError addsitestats!(a, Raster(rand(4, 5), (x, y)))                      # no name
             @test_throws ArgumentError addsitestats!(a, Raster(rand(4, 5, 2), (x, y, Band(1:2))), :b)   # 3-D
-            @test_throws ArgumentError addsitestats!(a, Raster(rand(4), (x,)), :b)                       # 1-D
+        end
+
+        @testset "a 1-D raster is still one value per site" begin
+            a = fresh()
+            vals = Raster(collect(1.0:nsite), (Dim{:site}(1:nsite),))
+            addsitestats!(a, vals, :v)
+            @test sitestats(a).v == 1.0:nsite
+            @test_throws ErrorException addsitestats!(a, Raster(rand(4), (x,)), :w)   # wrong length
         end
     end
 

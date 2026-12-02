@@ -369,10 +369,11 @@ function SE.addsitestats!(asm::Assemblage, r::AbstractRaster, colname::Union{Str
     nothing
 end
 
-# A 1-D raster is also an AbstractVector, which the core method takes as one
-# value per site; say which it is rather than leave the call ambiguous.
-SE.addsitestats!(asm::Assemblage, r::AbstractRaster{<:Any, 1}, colname::Union{String, Symbol}; kwargs...) =
-    throw(ArgumentError("a covariate raster must be 2-D over X and Y; for one value per site, pass a plain vector"))
+# A 1-D raster is also an AbstractVector, which addsitestats! has always taken
+# as one value per site. It still is: this method only settles the ambiguity
+# between that method and the one above.
+SE.addsitestats!(asm::Assemblage, r::AbstractRaster{<:Any, 1}, colname::Union{String, Symbol}) =
+    invoke(SE.addsitestats!, Tuple{Assemblage, AbstractVector, Union{String, Symbol}}, asm, r, colname)
 
 function SE.addsitestats!(asm::Assemblage, st::AbstractRasterStack; fun = mean, checkcrs = true)
     for k in keys(st)
