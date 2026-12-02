@@ -100,14 +100,17 @@ using Test
         @test minimum(i -> count(draws[i] .& .!draws[i + 1]), 1:19) >= 10
     end
 
-    @testset "non-Boolean falls back to a message" begin
+    @testset "non-Boolean data throw" begin
         cmi = ComMatrix(round.(Int, sprand(rng, 6, 6, 0.6) .* 9 .+ 1))
-        @test matrixrandomizer(cmi) isa AbstractString
+        @test_throws ArgumentError matrixrandomizer(cmi)
+        @test_throws ArgumentError matrixrandomizer(cmi, StableRNG(1);
+                                                    method = first(instances(matrixrandomizations)))
 
         gc = reduce(vcat, [Float64[x y] for x in 0.0:3.0 for y in 0.0:3.0])
         ni = size(gc, 1)
         iasm = Assemblage(round.(Int, rand(rng, 4, ni) .* 4), gc, string.(1:ni), string.(1:4))
-        @test matrixrandomizer(iasm) isa AbstractString
+        @test_throws ArgumentError matrixrandomizer(iasm)
+        @test_throws ArgumentError matrixrandomizer(view(iasm, sites = 1:5))
     end
 
     @testset "matrixrandomizations enum is available" begin
