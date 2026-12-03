@@ -54,12 +54,6 @@ none, or `nothing` if the rasters had none:
 crs(Assemblage(Rasters.setcrs(species, EPSG(4326))))
 ```
 
-!!! note
-    For now the CRS is read from the mask alone. When you pass a mask, give it
-    the CRS as well, e.g. `Rasters.setcrs(mask, crs(species))`: a CRS that only
-    the species layers carry is ignored
-    ([#110](https://github.com/EcoJulia/SpatialEcology.jl/issues/110)).
-
 Assemblages built from a coordinate matrix (`GridData` or `PointData` sites)
 carry no CRS, and `crs` returns `nothing` for them.
 
@@ -100,13 +94,6 @@ richness_raster(asm)
 ```@example raster
 to_raster(Float64.(richness(asm)), asm)
 ```
-
-!!! note
-    Cells outside the domain currently take `NaN` for floating-point values,
-    which Rasters treats as missing, but `0` for integer values, such as those
-    of `richness_raster`. Rasters then treats sites with zero richness as missing
-    too ([#111](https://github.com/EcoJulia/SpatialEcology.jl/issues/111)).
-    Convert the values to `Float64` first, as above, to keep the two apart.
 
 These work on views too — a site subset is drawn on the same map, with
 unselected cells left missing.
