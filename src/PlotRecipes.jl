@@ -10,8 +10,10 @@ end
 
 # A ComMatrix (or a view of one) is drawn the way Plots' `spy` draws a sparse
 # matrix: one dot per nonzero entry, species as rows from the top and sites as
-# columns. Plots' own :spy series cannot be reached from here, as it needs Plots'
-# `Surface` type, so this builds the same scatter. Unlike `spy`, the axes span
+# columns. Plots' own :spy series is out of reach from a RecipesBase recipe:
+# RecipesPipeline wraps a returned matrix in a `Surface` only for series types
+# registered with `is_surface`, and Plots does not register :spy, so the series
+# becomes a contour. This builds the same scatter instead. Unlike `spy`, the axes span
 # the whole matrix, so empty species and sites at the edges stay in view, and
 # the attributes are defaults that the caller can override.
 RecipesBase.@recipe function f(com::AbstractComMatrix)
