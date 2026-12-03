@@ -97,7 +97,8 @@ end
 
 _looksphylocom(dat::DataFrames.DataFrame) = DataFrames.ncol(dat) == 3 && eltypest(dat)[3] <: AbstractString
 
-# returns (ComMatrix, notes)
+# returns (ComMatrix, notes, generated), where `generated` says whether the site
+# names were made up from row numbers because the table had none
 function _readcommatrix(dat::DataFrames.DataFrame; format::Symbol = :auto, sitecolumns::Bool = true,
                        valuetype::Union{Nothing, Type{<:Real}} = nothing)
   _checkformat(format, _OCCURRENCE_FORMATS, "an occurrence table")
@@ -134,7 +135,7 @@ function _readphylocom(dat::DataFrames.DataFrame, valuetype, auto::Bool, sitecol
   ndup = length(vals) - nnz(occ)
   ndup > 0 && push!(notes, "$ndup rows repeat a site–species pair; their values were $(T === Bool ? "combined" : "summed")")
   sitecolumns || push!(notes, "`sitecolumns = false` has no effect on a Phylocom table")
-  cm, notes
+  cm, notes, false
 end
 
 function _readwide(dat::DataFrames.DataFrame, sitecolumns::Bool, valuetype, auto::Bool)
@@ -145,10 +146,12 @@ function _readwide(dat::DataFrames.DataFrame, sitecolumns::Bool, valuetype, auto
     rownames = string.(dat[!, 1])
     rowsource = "column `$(names(dat)[1])`"
     vals = dat[!, 2:end]
+    rowsgenerated = false
   else
     rownames = string.(1:DataFrames.nrow(dat))
     rowsource = "row numbers, as the first column holds numbers"
     vals = dat
+    rowsgenerated = true
   end
   colnames = names(vals)
 
@@ -163,7 +166,7 @@ function _readwide(dat::DataFrames.DataFrame, sitecolumns::Bool, valuetype, auto
            "$rownoun names from $rowsource ($(_namepreview(rownames))); $colnoun names from the column headers ($(_namepreview(colnames)))",
            "$(nspecies(cm)) species × $(nsites(cm)) sites",
            _valuesnote(occ, T, valuetype === nothing ? _autovaluereason(T) : "valuetype")]
-  cm, notes
+  cm, notes, rowsgenerated && !sitecolumns
 end
 
 function parsesingleDataFrame(occ::DataFrames.DataFrame; format::Symbol = :auto)
@@ -187,66 +190,105 @@ function parsesingleDataFrame(occ::DataFrames.DataFrame; format::Symbol = :auto)
   occ, coords, notes
 end
 
-_colindex(dat::DataFrames.DataFrame, c::Integer) =
-  1 <= c <= DataFrames.ncol(dat) ? Int(c) : throw(ArgumentError("`xycols`: there is no column $c; the coordinate table has $(DataFrames.ncol(dat)) columns"))
+_colindex(dat::DataFrames.DataFrame, c::Integer, kw) =
+  1 <= c <= DataFrames.ncol(dat) ? Int(c) : throw(ArgumentError("`$kw`: there is no column $c; the coordinate table has $(DataFrames.ncol(dat)) columns"))
 
-function _colindex(dat::DataFrames.DataFrame, c::Union{Symbol, AbstractString})
+function _colindex(dat::DataFrames.DataFrame, c::Union{Symbol, AbstractString}, kw)
   i = DataFrames.columnindex(dat, c)
-  i > 0 || throw(ArgumentError("`xycols`: there is no column `$c`; the coordinate table's columns are $(join(names(dat), ", "))"))
+  i > 0 || throw(ArgumentError("`$kw`: there is no column `$c`; the coordinate table's columns are $(join(names(dat), ", "))"))
   i
 end
 
-# returns ([x y] matrix, notes)
-function _readcoords(dat::DataFrames.DataFrame; xycols = nothing)
+# returns ([x y] matrix, site names, notes); the site names are `nothing` or
+# (column name, names as Strings)
+function _readcoords(dat::DataFrames.DataFrame; xycols = nothing, sitecol = nothing)
   cols = names(dat)
-  if xycols === nothing
-    numeric = [eltypet(c) <: Real for c in eachcol(dat)]
-    if length(cols) == 2 && all(numeric)
-      xi, yi = 1, 2
-      how = "the table's two columns"
-    elseif length(cols) == 3 && count(!, numeric) == 1
-      xi, yi = findall(numeric)
-      how = "guessed: the two numeric columns, in order"
-    else
-      throw(ArgumentError("cannot tell which coordinate columns hold x and y: expected two numeric columns [x, y], or three columns of which exactly one is not numeric (the site names), but got $(join(cols, ", ")). Pass `xycols = (:x, :y)` to choose them."))
-    end
-  else
+  numeric = [eltypet(c) <: Real for c in eachcol(dat)]
+  si = sitecol === nothing ? nothing : _colindex(dat, sitecol, "sitecol")
+  if xycols !== nothing
     length(xycols) == 2 || throw(ArgumentError("`xycols` must give two columns, x then y"))
-    xi, yi = _colindex(dat, xycols[1]), _colindex(dat, xycols[2])
+    xi, yi = _colindex(dat, xycols[1], "xycols"), _colindex(dat, xycols[2], "xycols")
     how = "xycols"
-    for i in (xi, yi)
-      eltypet(dat[!, i]) <: Real || throw(ArgumentError("coordinate column `$(cols[i])` must hold numbers, but holds $(eltypet(dat[!, i]))"))
+    if si === nothing   # a single column besides x and y holds the site names
+      rest = setdiff(eachindex(cols), (xi, yi))
+      length(rest) == 1 && (si = only(rest))
     end
+  elseif si === nothing && length(cols) == 2 && all(numeric)
+    xi, yi = 1, 2
+    how = "the table's two columns"
+  elseif si === nothing && length(cols) == 3 && count(!, numeric) == 1
+    xi, yi = findall(numeric)
+    si = findfirst(!, numeric)
+    how = "guessed: the two numeric columns, in order"
+  elseif si !== nothing && length(cols) == 3 && all(numeric[setdiff(1:3, si)])
+    xi, yi = setdiff(1:3, si)
+    how = "the two columns besides `sitecol`"
+  else
+    throw(ArgumentError("cannot tell which coordinate columns hold x and y: expected two numeric columns [x, y], or three columns of which one holds the site names and is not numeric (or is named by `sitecol`), but got $(join(cols, ", ")). Pass `xycols = (:x, :y)` to choose them."))
   end
+  for i in (xi, yi)
+    numeric[i] || throw(ArgumentError("coordinate column `$(cols[i])` must hold numbers, but holds $(eltypet(dat[!, i]))"))
+  end
+  si === nothing || !(si in (xi, yi)) || throw(ArgumentError("the site column `$(cols[si])` cannot also be the x or y column"))
+
   note = "coordinates: x = `$(cols[xi])`, y = `$(cols[yi])` ($how)"
-  unused = cols[setdiff(eachindex(cols), (xi, yi))]
+  unused = cols[setdiff(eachindex(cols), something.((xi, yi, si), 0))]
   isempty(unused) || (note *= "; not used: " * join(("`$c`" for c in unused), ", "))
-  Matrix(dat[!, [xi, yi]]), [note]
+  sitenames = si === nothing ? nothing : (cols[si], [String(string(x)) for x in dat[!, si]])
+  Matrix(dat[!, [xi, yi]]), sitenames, [note]
 end
 
-# returns (coordinate matrix, notes)
-function _coordmatrix(coords::AbstractMatrix; xycols = nothing)
-  xycols === nothing && return coords, String[]
+# returns (coordinate matrix, site names, notes), as `_readcoords`
+function _coordmatrix(coords::AbstractMatrix; xycols = nothing, sitecol = nothing)
+  sitecol === nothing || throw(ArgumentError("`sitecol` needs a coordinate table: a coordinate matrix has no site names"))
+  xycols === nothing && return coords, nothing, String[]
   length(xycols) == 2 && all(c -> c isa Integer, xycols) ||
     throw(ArgumentError("for a coordinate matrix, `xycols` must be two column numbers"))
-  coords[:, collect(xycols)], ["coordinates: x = column $(xycols[1]), y = column $(xycols[2]) of the coordinate matrix (xycols)"]
+  coords[:, collect(xycols)], nothing, ["coordinates: x = column $(xycols[1]), y = column $(xycols[2]) of the coordinate matrix (xycols)"]
 end
 
-function _coordmatrix(coords; xycols = nothing)
+function _coordmatrix(coords; xycols = nothing, sitecol = nothing)
   Tables.istable(coords) || throw(ArgumentError("coordinates must be a two-column matrix [x y] or a table (a DataFrame, CSV.File or any other Tables.jl source), not a $(typeof(coords))"))
-  _readcoords(DataFrames.DataFrame(coords; copycols = false); xycols)
+  _readcoords(DataFrames.DataFrame(coords; copycols = false); xycols, sitecol)
 end
 
-const _PAIRING_NOTE = "sites are paired with coordinates by position (row i of the coordinates is site i); site names are not matched"
+# Pairs the sites of `occ` with the rows of `coords`; returns (occ, coords, note).
+# `coordnames` is `nothing` or (column name, names), from `_readcoords`.
+# `generated` says that the occurrence site names were made up from row numbers.
+function _aligncoords(occ::ComMatrix, coords::AbstractMatrix, coordnames, match::Bool, generated::Bool)
+  coordnames === nothing &&
+    return occ, coords, "sites are paired with coordinates by position (row i of the coordinates is site i), as the coordinates have no site names"
+  col, cnames = coordnames
+  match || return occ, coords, "sites are paired with coordinates by position (`match_to_coords = false`), and coordinate column `$col` is not used"
+
+  seen, repeated = Set{String}(), String[]
+  for n in cnames
+    n in seen ? push!(repeated, n) : push!(seen, n)
+  end
+  isempty(repeated) || throw(ArgumentError("the coordinates' site column `$col` repeats $(_namepreview(unique(repeated))); each site needs a single row of coordinates"))
+
+  # occurrences without site names of their own take the coordinates' names
+  generated = generated || sitenames(occ) == ["site$i" for i in 1:nsites(occ)]
+  if generated
+    length(cnames) == nsites(occ) || throw(DimensionMismatch("the occurrences have no site names, so their $(nsites(occ)) sites can only be paired with coordinates by position, but the coordinates have $(length(cnames)) rows"))
+    renamed = ComMatrix{eltype(occurrences(occ))}(occurrences(occ), speciesnames(occ), cnames)
+    return renamed, coords, "sites are paired with coordinates by position, as the occurrences have no site names, and are named from coordinate column `$col` ($(_namepreview(cnames)))"
+  end
+
+  idx = indexin(sitenames(occ), cnames)
+  unmatched = sitenames(occ)[isnothing.(idx)]
+  isempty(unmatched) || throw(ArgumentError("$(length(unmatched)) of the $(nsites(occ)) occurrence sites have no row in the coordinates' site column `$col`: $(_namepreview(unmatched, 5)) (the coordinates name $(_namepreview(cnames))). Sites are matched to coordinates by name: make the names agree, choose the site column with `sitecol`, or pass `match_to_coords = false` to pair them by position."))
+  idx = Int.(idx)
+  note = "sites matched to coordinates by name, using column `$col`"
+  idx == eachindex(idx) || (note *= "; the coordinate rows were reordered to the order of the sites")
+  extra = length(cnames) - nsites(occ)
+  extra > 0 && (note *= "; $extra coordinate rows for sites that are not in the occurrences were dropped")
+  occ, coords[idx, :], note
+end
 
 function _report(what::AbstractString, notes, keywords::AbstractString)
   @info string(what, " read the input as follows:\n", join(("  - " * n for n in notes), "\n"),
                "\nSet $keywords to change this, or `verbose = false` to silence this message.")
-end
-
-function match_commat_coords(occ::ComMatrix, coords::AbstractMatrix, sitestats::DataFrames.DataFrame)
-  occ, coords, sitestats
- ## so far this does nothing TODO
 end
 
 function dropspecies!(occ::SpeciesData)

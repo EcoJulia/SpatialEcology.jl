@@ -207,9 +207,10 @@ const SE = SpatialEcology
         @test_logs (:info, r"wide format, species as rows") ComMatrix(wide)
         @test_logs ComMatrix(wide; verbose = false)
 
-        # exactly one message, naming the guessed coordinate columns and the pairing by position
+        # exactly one message, naming the guessed coordinate columns and how sites were paired
         coords = DataFrame(site = ["siteA", "siteB"], lat = [55.0, 56.0], lon = [10.0, 10.0])
-        @test_logs (:info, r"x = `lat`, y = `lon` \(guessed.*not used: `site`.*by position"s) Assemblage(wide, coords)
+        @test_logs (:info, r"x = `lat`, y = `lon` \(guessed: the two numeric columns, in order\)\n.*matched to coordinates by name, using column `site`"s) Assemblage(wide, coords)
+        @test_logs (:info, r"by position \(row i of the coordinates is site i\)") Assemblage(wide, [10.0 55.0; 10.0 56.0])
         @test_logs Assemblage(wide, coords; verbose = false)
 
         a = Assemblage(wide, coords; xycols = (:lon, :lat), verbose = false)
@@ -217,6 +218,42 @@ const SE = SpatialEcology
         @test coordinates(Assemblage(wide, coords; xycols = (3, 2), verbose = false)) == coordinates(a)
         @test_throws ArgumentError Assemblage(wide, coords; xycols = (:lon, :nope), verbose = false)
         @test_throws ArgumentError Assemblage(wide, coords; xycols = (:site, :lat), verbose = false)
+    end
+
+    @testset "sites matched to coordinates by name" begin
+        cm = ComMatrix(Bool[1 0 0; 0 1 1], ["sp1", "sp2"], ["a", "b", "c"])
+        shuffled = DataFrame(site = ["c", "b", "a"], x = [3.0, 2.0, 1.0], y = [0.0, 0.0, 0.0])
+        a = Assemblage(cm, shuffled; verbose = false)
+        @test coordinates(a)[:, 1] == [1.0, 2.0, 3.0]
+        @test sitenames(a) == ["a", "b", "c"]
+        @test_logs (:info, r"matched to coordinates by name, using column `site`; the coordinate rows were reordered") Assemblage(cm, shuffled)
+        @test coordinates(Assemblage(cm, shuffled; match_to_coords = false, verbose = false))[:, 1] == [3.0, 2.0, 1.0]
+
+        # extra coordinate rows are dropped; missing or repeated names are errors
+        extra = DataFrame(site = ["z", "c", "b", "a"], x = [9.0, 3.0, 2.0, 1.0], y = 0.0)
+        @test coordinates(Assemblage(cm, extra; verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test_throws ArgumentError Assemblage(cm, DataFrame(site = ["a", "b", "z"], x = [1.0, 2.0, 3.0], y = 0.0); verbose = false)
+        @test_throws ArgumentError Assemblage(cm, DataFrame(site = ["a", "b", "b", "c"], x = 1.0:4.0, y = 0.0); verbose = false)
+
+        # numeric site IDs, named by `sitecol` or as the one column besides `xycols`
+        ids = ComMatrix(Bool[1 0 1], ["sp1"], ["10", "20", "30"])
+        idcoords = DataFrame(lon = [3.0, 1.0, 2.0], lat = 0.0, id = [30, 10, 20])
+        @test_throws ArgumentError Assemblage(ids, idcoords; verbose = false)   # three numeric columns
+        @test coordinates(Assemblage(ids, idcoords; sitecol = :id, verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test coordinates(Assemblage(ids, idcoords; xycols = (:lon, :lat), verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test_throws ArgumentError Assemblage(ids, [1.0 0.0; 2.0 0.0; 3.0 0.0]; sitecol = 1, verbose = false)
+
+        # occurrence tables are matched too
+        phylo = DataFrame(site = ["a", "b", "c"], abu = 1, species = ["sp1", "sp2", "sp2"])
+        @test coordinates(Assemblage(phylo, shuffled; verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+
+        # occurrences without site names are paired by position and take the coordinates' names
+        rows = DataFrame(sp1 = [1, 0, 0], sp2 = [0, 1, 1])   # sites as rows, no name column
+        g = Assemblage(rows, shuffled; sitecolumns = false, verbose = false)
+        @test sitenames(g) == ["c", "b", "a"]
+        @test coordinates(g)[:, 1] == [3.0, 2.0, 1.0]
+        @test sitenames(Assemblage(ComMatrix(Bool[1 0 0; 0 1 1]), shuffled; verbose = false)) == ["c", "b", "a"]
+        @test_throws DimensionMismatch Assemblage(rows, extra; sitecolumns = false, verbose = false)
     end
 
     @testset "grid or points" begin
