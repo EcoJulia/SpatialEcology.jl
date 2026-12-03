@@ -81,7 +81,10 @@ nrecords(com::AbstractComMatrix) = _nnz(occurrences(com))
 const getspecies = thingoccurrences
 
 """
-    getspecies(com)
+    getspecies(com, species)
+
+The occurrences of one species, given by position or name, in every site of
+`com`, as a vector.
 """
 thingoccurrences(com::AbstractComMatrix, idx) = thingoccurrences(occurrences(com), asindices(idx, thingnames(com)))
 
@@ -97,7 +100,10 @@ thingoccurrences(com::ComMatrix, idx) =
 const getsite = placeoccurrences
 
 """
-    getsite(com)
+    getsite(com, site)
+
+The occurrences of every species of `com` in one site, given by position or
+name, as a vector.
 """
 placeoccurrences(com::AbstractComMatrix, idx) = placeoccurrences(occurrences(com), asindices(idx, placenames(com)))
 

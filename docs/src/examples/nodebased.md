@@ -54,6 +54,17 @@ coord.cell = string.(coord.cell)
 tyrants = Assemblage(phylocom, coord)
 ```
 
+!!! note
+    The constructor does not match the site columns by name yet: it pairs the
+    sites, in the order they first appear in the phylocom table, with the rows
+    of the coordinate table in their order
+    ([#47](https://github.com/EcoJulia/SpatialEcology.jl/issues/47)). The two
+    files used here are in the same order, as this check shows:
+
+    ```@example nodebased
+    unique(phylocom.Plot) == coord.cell
+    ```
+
 Let's have a look at the data:
 
 ```@example nodebased
@@ -74,7 +85,7 @@ plot(tree, treetype = :fan, tipfont = (5,))
 
 ### Extract information from a single clade
 
-The [Phylo](http://docs.ecojulia.org/Phylo/stable) package uses iterators over
+The [Phylo](https://docs.ecojulia.org/Phylo.jl/stable/) package uses iterators over
 vertices in the phylogeny for almost everything. For example, to get a vector
 of all internal (non-tip) nodes in the phylogeny, we would create an iterator
 over the names of all nodes in the tree, filtered by the function `isleaf`, which
@@ -152,7 +163,7 @@ this is not just a random pattern? We can use randomization to find out.
 ### Using randomization to assess significance of distribution differences
 
 SpatialEcology `Assemblage`s can be randomized using the `curveball` matrix
-randomization algorithm defined in [RandomBooleanMatrices.jl](http://docs.ecojulia.org/RandomBooleanMatrices/stable).
+randomization algorithm defined in [RandomBooleanMatrices.jl](https://github.com/EcoJulia/RandomBooleanMatrices.jl).
 
 This algorithm randomizes a species-by-site
 matrix while keeping row and column sums constant, and is very fast. We can
@@ -179,7 +190,7 @@ plot(
 )
 ```
 
-This represents a random expectation for the species richness of the two
+This represents a random expectation for what the species richness of the two
 descendant clades should be.
 
 We can repeat this process 100 times and store
@@ -187,7 +198,7 @@ the species richness of one of the clades in order to get a sampling
 distribution. The mean and standard deviation of this distribution can
 be used to assess how unexpected our empirically observed distribution is.
 
-We will focus just on one of the descendants, child clade `ch2`. The pattern for
+We will focus just on one of the descendants, child clade `ch1`. The pattern for
 the other descendant is essentially a mirror image.
 
 ```@example nodebased
@@ -204,7 +215,7 @@ function simulate_descendants(clade, tree, descendant; nsims = 99)
     ret
 end
 
-sims = simulate_descendants(rand_clade, tree, ch2)
+sims = simulate_descendants(rand_clade, tree, ch1)
 ```
 
 Then we calculate the mean and standard deviation across simulations and use this
@@ -212,7 +223,7 @@ to express the empirical richness values as standardized effect sizes.
 The resulting standardized effect size for each grid cell constitutes the `SOS`
 metric of Borregaard et al. (2014).
 
-To calculate this for our focal cell and plot it we can do:
+To calculate this for our focal node and plot it we can do:
 
 ```@example nodebased
 using Statistics
@@ -222,7 +233,6 @@ function calculate_SOS(sims)
     (sims[1, :] .- me) ./ sd
 end
 
-sims = simulate_descendants(rand_clade, tree, ch1)
 SOS = calculate_SOS(sims)
 plot(SOS, rand_clade, clim = (-8,8), fillcolor = :RdYlBu, title = "SOS for clade $randnode")
 ```
@@ -250,7 +260,6 @@ function calculate_GND(sims)
 end
 
 GND = calculate_GND(sims)
-first(GND, 4)
 ```
 
 ### Putting it all together
@@ -287,11 +296,11 @@ the [nodiv](https://github.com/mkborregaard/nodiv) R package:
 ```@example nodebased
 using ProgressLogging
 function node_based_analysis(assemblage::Assemblage, tree::AbstractTree)
-   nodevec = [getnodename(tree, x) for x in traversal(tree, preorder) if !isleaf(tree, x)] #shuffle!(collect(nodenamefilter(!isleaf, tree)))
-   SOSs = Matrix{Float64}(undef, nsites(tyrants), length(nodevec))
+   nodevec = [getnodename(tree, x) for x in traversal(tree, preorder) if !isleaf(tree, x)]
+   SOSs = Matrix{Float64}(undef, nsites(assemblage), length(nodevec))
    GNDs = Vector{Float64}(undef, length(nodevec))
    @progress for (i, node) in enumerate(nodevec)
-       SOSs[:,i], GNDs[i] = process_node(tyrants, tree, node)
+       SOSs[:,i], GNDs[i] = process_node(assemblage, tree, node)
    end
    SOSs, GNDs
 end
