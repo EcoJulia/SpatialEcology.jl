@@ -41,12 +41,14 @@ asm = Assemblage(species, mask)
 Inputs in either `(X, Y)` or `(Y, X)` dimension order are accepted — rasters
 read from disk (e.g. GeoTIFFs) are often `(Y, X)` — and are normalized
 internally, so coordinates always come out correctly. Each species layer is
-checked to share the mask's dimensions and extent.
+checked to share the mask's dimensions and extent, and to have no CRS other
+than the mask's.
 
 The assemblage keeps the mask raster as its domain, so the grid's dimensions,
 extent and coordinate reference system travel with it through views, `copy`,
 `coarsen` and `to_raster`. `crs(asm)` returns the CRS (a GeoFormatTypes value
-such as `EPSG(4326)`), or `nothing` if the rasters had none:
+such as `EPSG(4326)`) of the mask, or of the species layers if the mask has
+none, or `nothing` if the rasters had none:
 
 ```@example raster
 crs(Assemblage(Rasters.setcrs(species, EPSG(4326))))
@@ -86,8 +88,10 @@ nspecies(v), nsites(v)
 ## Converting back to rasters
 
 `to_raster` scatters a per-site vector back onto the full grid (cells outside the
-domain become `missing`); `richness_raster` is a shortcut for site richness, and
-`to_rasterseries` round-trips the occurrences to one raster per species:
+domain become `missing`, or `NaN` for floating-point values and `false` for
+`Bool` ones, which Rasters also reads as missing); `richness_raster` is a
+shortcut for site richness, and `to_rasterseries` round-trips the occurrences
+to one raster per species:
 
 ```@example raster
 richness_raster(asm)

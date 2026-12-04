@@ -169,15 +169,51 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
     end
 
     @testset "to_raster missingval keyword" begin
-        counts = collect(1:nsites(asm))                  # an integer per-site vector
-        default = to_raster(counts, asm)                 # historical behaviour
-        @test eltype(default) == Int
-        @test all(==(0), default[.!Bool.(mask)])         # off-domain cells are zero
+        offdomain = .!Bool.(mask)
+        counts = collect(0:nsites(asm) - 1)              # integers, one site a zero
+        default = to_raster(counts, asm)
+        @test eltype(default) == Union{Missing, Int}
+        @test ismissing(missingval(default))
+        @test all(ismissing, default[offdomain])
+        @test default[cellindices(asm)] == counts
+        @test length(collect(skipmissing(default))) == nsites(asm)   # the zero site too
+        # asking for missing explicitly works (it threw)
+        @test isequal(to_raster(counts, asm; missingval = missing), default)
+        # floats keep NaN, which Rasters also treats as missing
+        fl = to_raster(Float64.(counts), asm)
+        @test eltype(fl) == Float64
+        @test isnan(missingval(fl))
+        @test all(isnan, fl[offdomain])
+        # Bool keeps false, as the species layers of to_rasterseries do
+        b = to_raster(isodd.(counts), asm)
+        @test eltype(b) == Bool
+        @test missingval(b) === false
+        @test !any(b[offdomain])
+        @test b[cellindices(asm)] == isodd.(counts)
         # NaN background promotes the output to float (off-domain renders missing)
         floated = to_raster(counts, asm; missingval = NaN)
         @test eltype(floated) <: AbstractFloat
-        @test all(isnan, floated[.!Bool.(mask)])
+        @test all(isnan, floated[offdomain])
         @test floated[cellindices(asm)] == Float64.(counts)
+        # an explicit zero gives the old integer raster
+        zeroed = to_raster(counts, asm; missingval = 0)
+        @test eltype(zeroed) == Int
+        @test all(==(0), zeroed[offdomain])
+        # a site view leaves the other sites missing
+        v = view(asm, sites = 1:5)
+        vr = to_raster(collect(0:4), v)
+        @test count(!ismissing, vr) == 5
+        @test vr[cellindices(v)] == 0:4
+    end
+
+    @testset "richness_raster keeps zero-richness sites" begin
+        rich = richness(asm)
+        @test any(iszero, rich)                          # the case that was lost
+        rr = richness_raster(asm)
+        @test ismissing(missingval(rr))
+        @test rr[cellindices(asm)] == rich
+        @test all(ismissing, rr[.!Bool.(mask)])
+        @test length(collect(skipmissing(rr))) == nsites(asm)
     end
 
     @testset "site view" begin
@@ -308,6 +344,33 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
                           [1.5 10.5; 2.5 10.5; 1.5 11.5])
         @test getcoords(places(gasm)) isa SpatialEcology.GridData
         @test crs(gasm) === nothing
+    end
+
+    @testset "crs from the species layers when the mask has none" begin
+        c, other = EPSG(32633), EPSG(4326)
+        players = [Rasters.setcrs(r, c) for r in ranges]
+        pseries = RasterSeries(players, (; name = sp_names))
+        fasm = Assemblage(pseries, mask)
+        @test crs(fasm) == crs(domain(fasm)) == c
+        @test occurrences(fasm) == occurrences(Assemblage(series, mask))
+        @test crs(to_raster(richness(fasm), fasm)) == c
+        @test crs(coarsen(fasm, 2)) == c
+        # the same from a RasterStack, and with the mask in (Y, X) order
+        pstack = RasterStack(NamedTuple{Tuple(Symbol.(sp_names))}(Tuple(players)))
+        @test crs(Assemblage(pstack, mask)) == c
+        @test crs(Assemblage(pstack, permutedims(mask, (Y, X)))) == c
+        # a layer without a CRS does not conflict with one that has it
+        mixed = RasterSeries([ranges[1], players[2], ranges[3]], (; name = sp_names))
+        @test crs(Assemblage(mixed, mask)) == c
+        # a mask with a CRS keeps it, whether or not the layers have one
+        @test crs(Assemblage(series, Rasters.setcrs(mask, c))) == c
+        @test crs(Assemblage(pseries, Rasters.setcrs(mask, c))) == c
+        # a CRS that differs between the mask and a layer, or between layers, throws
+        @test_throws ArgumentError Assemblage(pseries, Rasters.setcrs(mask, other))
+        clash = RasterSeries([players[1], Rasters.setcrs(ranges[2], other), ranges[3]],
+                             (; name = sp_names))
+        @test_throws "sp_b" Assemblage(clash, mask)
+        @test_throws ArgumentError Assemblage(clash, mask)
     end
 
     @testset "show" begin
