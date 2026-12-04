@@ -3,6 +3,7 @@ module SpatialEcology
 
 using DataFrames
 import DataFramesMeta: @with
+import Tables
 using SparseArrays
 using Statistics
 using RandomBooleanMatrices

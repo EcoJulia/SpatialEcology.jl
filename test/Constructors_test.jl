@@ -1,3 +1,4 @@
+using CSV
 using DataFrames
 using SparseArrays
 using SpatialEcology
@@ -71,7 +72,7 @@ const SE = SpatialEcology
         @test nsites(asm) == 3
 
         # a single DataFrame that is not in worldmap format is rejected
-        @test_throws ErrorException Assemblage(DataFrame(a = 1:3, b = 4:6))
+        @test_throws ArgumentError Assemblage(DataFrame(a = 1:3, b = 4:6))
     end
 
     @testset "gridded coords with a gap" begin
@@ -110,18 +111,140 @@ const SE = SpatialEcology
 
         # an unusable shape is rejected
         bad = DataFrame(a = [1, 2, 3], b = [1, 2, 3], c = [1, 2, 3], d = [1, 2, 3])
-        @test_throws ErrorException Assemblage(cm, bad)
+        @test_throws ArgumentError Assemblage(cm, bad)
     end
 
-    @testset "testbool conversions" begin
-        @test SE.testbool(1) === true
-        @test SE.testbool(0) === false
-        @test SE.testbool(true) === true
-        @test SE.testbool(false) === false
-        @test SE.testbool(missing) === false
-        @test_throws ErrorException SE.testbool(2)       # integer > 1
-        @test_throws ErrorException SE.testbool(1.5)     # non-integral number
-        @test_throws ErrorException SE.testbool("x")     # non-numeric
+    @testset "Tables.jl sources" begin
+        nt = (species = ["sp1", "sp2"], siteA = [1, 0], siteB = [1, 1])
+        cm = ComMatrix(nt; verbose = false)
+        @test speciesnames(cm) == ["sp1", "sp2"]
+        @test sitenames(cm) == ["siteA", "siteB"]
+        @test occurrences(cm) == occurrences(ComMatrix(DataFrame(nt); verbose = false))
+
+        rows = [(site = "s1", abu = 2, species = "a"), (site = "s2", abu = 1, species = "b")]
+        cmr = ComMatrix(rows; verbose = false)
+        @test sitenames(cmr) == ["s1", "s2"]
+        @test eltype(occurrences(cmr)) == Int
+
+        # CSV.File, for the occurrences and for the coordinates
+        dir = mktempdir()
+        occfile, crdfile = joinpath(dir, "occ.csv"), joinpath(dir, "crd.csv")
+        CSV.write(occfile, DataFrame(site = ["s1", "s1", "s2", "s3"], abu = [1, 1, 1, 1], species = ["a", "b", "a", "c"]))
+        CSV.write(crdfile, DataFrame(site = ["s1", "s2", "s3"], lon = [10.0, 11.0, 12.0], lat = [55.0, 55.0, 55.0]))
+        asm = Assemblage(CSV.File(occfile), CSV.File(crdfile); verbose = false)
+        @test nsites(asm) == 3
+        @test nspecies(asm) == 3
+        @test coordinates(asm)[:, 1] == [10.0, 11.0, 12.0]
+        asm2 = Assemblage(ComMatrix(CSV.File(occfile); verbose = false), CSV.File(crdfile); verbose = false)
+        @test occurrences(asm2) == occurrences(asm)
+
+        # a single worldmap table given as rows
+        wmrows = [(species = "a", i1 = 1, i2 = 1, long = 10.0, lat = 55.0),
+                  (species = "b", i1 = 1, i2 = 1, long = 11.0, lat = 55.0)]
+        @test nsites(Assemblage(wmrows; verbose = false)) == 2
+
+        # anything else is refused with an ArgumentError rather than a MethodError
+        @test_throws ArgumentError ComMatrix("not a table")
+        @test_throws ArgumentError Assemblage([1, 2, 3])
+        @test_throws ArgumentError Assemblage(rand(Bool, 2, 3), rand(3, 2))
+        @test_throws ArgumentError Assemblage(cm, "not coordinates")
+    end
+
+    @testset "explicit format" begin
+        codes = DataFrame(site = ["s1", "s2", "s2"], abu = [1, 1, 1], species = [101, 102, 101])
+        # :auto reads a Phylocom table with numeric species codes as a wide table
+        @test sitenames(ComMatrix(codes; verbose = false)) == ["abu", "species"]
+        cm = ComMatrix(codes; format = :phylocom, verbose = false)
+        @test speciesnames(cm) == ["101", "102"]
+        @test sitenames(cm) == ["s1", "s2"]
+        @test eltype(occurrences(cm)) == Bool
+        @test nrecords(cm) == 3
+
+        # an explicit :wide never tries Phylocom
+        @test_throws ArgumentError ComMatrix(DataFrame(site = ["s1"], abu = [1], species = ["a"]); format = :wide, verbose = false)
+
+        # layouts that do not fit the format, and unknown formats
+        @test_throws ArgumentError ComMatrix(DataFrame(a = ["x"], b = [1]); format = :phylocom)
+        @test_throws ArgumentError ComMatrix(codes; format = :long)
+        @test_throws ArgumentError ComMatrix(codes; format = :worldmap)
+        @test_throws ArgumentError Assemblage(codes, [0.0 0.0; 1.0 0.0]; format = :worldmap)
+
+        # worldmap with projected coordinates and numeric species codes
+        wmp = DataFrame(species = [1, 1, 2], i1 = 0, i2 = 0,
+                        x = [500_000.0, 510_000.0, 500_000.0], y = [6.10e6, 6.10e6, 6.11e6])
+        @test_throws ArgumentError Assemblage(wmp)
+        @test_throws ArgumentError Assemblage(wmp; format = :phylocom)
+        asm = Assemblage(wmp; format = :worldmap, verbose = false)
+        @test nspecies(asm) == 2
+        @test nsites(asm) == 3
+        @test speciesnames(asm) == ["1", "2"]
+    end
+
+    @testset "valuetype" begin
+        abund = DataFrame(siteA = [2, 0, 3], siteB = [0, 5, 1])
+        @test_throws ArgumentError ComMatrix(abund; valuetype = Bool, verbose = false)
+        @test eltype(occurrences(ComMatrix(abund; valuetype = Float64, verbose = false))) == Float64
+        @test_throws ArgumentError ComMatrix(DataFrame(s = [0.5, 1.0]); valuetype = Int, verbose = false)
+
+        pa = DataFrame(siteA = [1, 0], siteB = [0, 1])
+        @test eltype(occurrences(ComMatrix(pa; verbose = false))) == Bool
+        @test eltype(occurrences(ComMatrix(pa; valuetype = Int, verbose = false))) == Int
+
+        phylo1 = DataFrame(site = ["s1", "s2"], abu = [1, 1], species = ["a", "b"])
+        @test eltype(occurrences(ComMatrix(phylo1; valuetype = Int, verbose = false))) == Int
+        @test_throws ArgumentError ComMatrix(DataFrame(site = ["s1"], abu = [3], species = ["a"]); valuetype = Bool, verbose = false)
+
+        # non-numeric values are an ArgumentError, not a MethodError
+        @test_throws ArgumentError ComMatrix(DataFrame(sp = ["a", "b"], s1 = [1, 0], s2 = [0, 1], s3 = ["x", "y"]); verbose = false)
+
+        # Phylocom: repeated site-species rows are summed, zero abundances are absences
+        dup = DataFrame(site = ["s1", "s1", "s2", "s2"], abu = [2, 3, 0, 1], species = ["a", "a", "a", "b"])
+        @test Matrix(occurrences(ComMatrix(dup; verbose = false))) == [5 0; 0 1]
+    end
+
+    @testset "verbose" begin
+        wide = DataFrame(species = ["sp1", "sp2"], siteA = [1, 0], siteB = [1, 1])
+        @test_logs (:info, r"wide format, species as rows") ComMatrix(wide)
+        @test_logs ComMatrix(wide; verbose = false)
+
+        # exactly one message, naming the guessed coordinate columns and the pairing by position
+        coords = DataFrame(site = ["siteA", "siteB"], lat = [55.0, 56.0], lon = [10.0, 10.0])
+        @test_logs (:info, r"x = `lat`, y = `lon` \(guessed.*not used: `site`.*by position"s) Assemblage(wide, coords)
+        @test_logs Assemblage(wide, coords; verbose = false)
+
+        a = Assemblage(wide, coords; xycols = (:lon, :lat), verbose = false)
+        @test coordinates(a)[:, 1] == [10.0, 10.0]
+        @test coordinates(Assemblage(wide, coords; xycols = (3, 2), verbose = false)) == coordinates(a)
+        @test_throws ArgumentError Assemblage(wide, coords; xycols = (:lon, :nope), verbose = false)
+        @test_throws ArgumentError Assemblage(wide, coords; xycols = (:site, :lat), verbose = false)
+    end
+
+    @testset "grid or points" begin
+        lattice = [0 0; 0 1; 1 0; 1 1]
+        @test SE.createLocations(lattice).coords isa SE.PointData        # :auto keeps integer coordinates as points
+        @test SE.createLocations(float.(lattice)).coords isa SE.GridData
+        @test SE.createLocations(lattice, SE.griddata).coords isa SE.GridData
+        @test SE.GridData(lattice) isa SE.GridData
+
+        uneven = [0.0 0.0; 0.3 1.0; 1.7 0.0]
+        @test SE.createLocations(uneven).coords isa SE.PointData
+        @test_throws ArgumentError SE.createLocations(uneven, SE.griddata)
+        @test_throws ArgumentError SE.GridData(uneven)
+
+        cm4 = ComMatrix(rand(Bool, 2, 4), ["a", "b"], string.(1:4))
+        @test_logs (:info, r"integer coordinates are read as points.*cdtype = SpatialEcology.griddata"s) Assemblage(cm4, lattice)
+        cm3 = ComMatrix(rand(Bool, 2, 3), ["a", "b"], string.(1:3))
+        @test_logs (:info, r"points \(auto-detected: not a regular grid, as the x coordinates are not evenly spaced") Assemblage(cm3, uneven)
+
+        # more or fewer coordinate rows than sites
+        @test_throws DimensionMismatch Assemblage(cm4, float.(lattice[1:3, :]); verbose = false)
+    end
+
+    @testset "no ambiguous constructors" begin
+        constructors = filter(Test.detect_ambiguities(SpatialEcology)) do (m1, m2)
+            m1.name in (:Assemblage, :ComMatrix) || m2.name in (:Assemblage, :ComMatrix)
+        end
+        @test isempty(constructors)
     end
 
     @testset "inner-constructor dimension checks" begin
