@@ -51,6 +51,22 @@ gives a richness map
 plot(amph)
 ```
 
+The community matrix and the sites can be plotted on their own too. A `ComMatrix`
+is drawn like a sparse matrix, with a dot for each presence, the species as rows
+and the sites as columns (abundances are coloured by value). The cells are square
+by default, so with many more sites than species we stretch the plot to fill the frame:
+```@example tutorial
+plot(commatrix(amph), aspect_ratio = :auto)
+```
+
+The sites are what `places` returns (it is not exported). Plotting them maps
+where they are: grid cells here, or a scatter for point sites. As with the
+assemblage itself, `plot(:column, sites)` maps a `sitestats` column onto them,
+and `plot(values, sites)` maps a vector.
+```@example tutorial
+plot(SpatialEcology.places(amph))
+```
+
 ## Accessing and adding data:
 Access functions summarize the data, such as `occupancy`, `richness`, `nsites`, `nspecies`
 ```@example tutorial
