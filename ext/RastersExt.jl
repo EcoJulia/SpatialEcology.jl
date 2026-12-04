@@ -11,6 +11,7 @@ using SpatialEcology
 using Rasters
 using DataFrames
 using SparseArrays
+using Statistics: mean
 import EcoBase
 
 using SpatialEcology: RasterData, SubRasterData, AnyRasterData, ComMatrix, SpeciesData,
@@ -243,6 +244,143 @@ function SE.to_rasterseries(asm::SEAssemblage)
 end
 
 SE.richness_raster(asm::SEAssemblage) = SE.to_raster(vec(sum(occurrences(asm), dims = 1)), asm)
+
+# ----------------------------------------------------------------------------
+# raster covariates  ->  sitestats  (#35)
+# ----------------------------------------------------------------------------
+
+# A lookup's cell centres, read off its own edges, so they are centres whatever
+# the sampling, locus or direction.
+function _centres(l)
+    e = _lookupedges(l)
+    [(e[i] + e[i + 1]) / 2 for i in 1:(length(e) - 1)]
+end
+
+_isnodata(v, mv) = ismissing(v) || isequal(v, mv)
+
+function _checkcrs(asm, r)
+    a, b = crs(asm), crs(r)
+    (isnothing(a) || isnothing(b) || a == b) && return nothing
+    throw(ArgumentError("the raster's CRS ($b) is not the assemblage's ($a). " *
+        "Bring the raster onto the assemblage's grid first, e.g. with " *
+        "`Rasters.resample(r; to = domain(asm))` (needs ArchGDAL), or pass " *
+        "`checkcrs = false` if the two are the same CRS written differently"))
+end
+
+# `fun` of the covariate cell under each point, or missing off the raster or on
+# a missing cell.
+function _sample(rc, xs, ys, mv, fun)
+    xe, ye = _lookupedges(lookup(rc, X())), _lookupedges(lookup(rc, Y()))
+    A = parent(rc)
+    map(xs, ys) do x, y
+        i, j = SE._bin(xe, x), SE._bin(ye, y)
+        (i == 0 || j == 0) && return missing
+        v = A[i, j]
+        _isnodata(v, mv) ? missing : fun([v])
+    end
+end
+
+# One value per site. A gridded site takes `fun` of the covariate cells whose
+# centres fall in its cell, skipping missing ones. A site that no centre falls
+# in, because the covariate is coarser than the sites, takes the covariate cell
+# under its own centre instead, and point sites always do that.
+function _sitevalues(asm::SEAssemblage, r::AbstractRaster; fun, checkcrs)
+    (ndims(r) == 2 && hasdim(r, X()) && hasdim(r, Y())) ||
+        throw(ArgumentError("a covariate raster must be 2-D over X and Y, but this one has dims " *
+                            "$(map(d -> nameof(typeof(d)), dims(r))); select a single slice first, e.g. r[Band(1)]"))
+    checkcrs && _checkcrs(asm, r)
+    rc = _canon(r)
+    mv = missingval(rc)
+    g = getcoords(places(asm))
+
+    if g isa SE.SEPoints
+        c = coordinates(g)
+        return _sample(rc, view(c, :, 1), view(c, :, 2), mv, fun)
+    end
+
+    # The domain's own grid: each site is exactly one covariate cell.
+    if g isa AnyRasterData && dims(rc) == dims(g.mask)
+        A = parent(rc)
+        return map(ci -> _isnodata(A[ci], mv) ? missing : fun([A[ci]]), g.cellinds)
+    end
+
+    ind = EcoBase.indices(g)
+    nsite = size(ind, 1)
+    sxe, sye = EcoBase.xedges(g), EcoBase.yedges(g)
+    lut = SE._sitelut(g)
+    # the site-grid column and row of every covariate column and row
+    ix = [SE._bin(sxe, c) for c in _centres(lookup(rc, X()))]
+    iy = [SE._bin(sye, c) for c in _centres(lookup(rc, Y()))]
+    vals = [Base.nonmissingtype(eltype(rc))[] for _ in 1:nsite]
+    hits = zeros(Int, nsite)
+    cols, rows = findall(!=(0), ix), findall(!=(0), iy)
+    if !isempty(cols) && !isempty(rows)
+        xr, yr = first(cols):last(cols), first(rows):last(rows)
+        A = parent(rc)[xr, yr]   # read only the block over the sites
+        for (b, j) in enumerate(yr), (a, i) in enumerate(xr)
+            (ix[i] == 0 || iy[j] == 0) && continue
+            k = lut[ix[i], iy[j]]
+            k == 0 && continue
+            hits[k] += 1
+            v = A[a, b]
+            _isnodata(v, mv) || push!(vals[k], v)
+        end
+    end
+
+    out = Vector{Any}(missing, nsite)
+    for k in 1:nsite
+        isempty(vals[k]) || (out[k] = fun(vals[k]))
+    end
+    nohit = findall(==(0), hits)
+    if !isempty(nohit)
+        cx = [(sxe[ind[k, 1]] + sxe[ind[k, 1] + 1]) / 2 for k in nohit]
+        cy = [(sye[ind[k, 2]] + sye[ind[k, 2] + 1]) / 2 for k in nohit]
+        out[nohit] = _sample(rc, cx, cy, mv, fun)
+    end
+    identity.(out)
+end
+
+"""
+    addsitestats!(asm::Assemblage, r::AbstractRaster, name = Rasters.name(r); fun = mean, checkcrs = true)
+    addsitestats!(asm::Assemblage, st::AbstractRasterStack; fun = mean, checkcrs = true)
+
+Add a raster covariate to the site statistics of `asm` as the column `name`, or
+each layer of a stack as a column named after the layer. Columns of the same
+name are replaced, so the call can be repeated. The raster must be 2-D over `X`
+and `Y`, in either order, and in the same coordinate system as the sites.
+
+A gridded site (`GridData` or raster-backed) gets `fun` of the values of the
+covariate cells whose centres fall in its cell, skipping missing cells, so the
+default gives the covariate's mean over the site, and e.g.
+`fun = x -> maximum(x) - minimum(x)` its range. Where no covariate cell centre
+falls in a site, because the covariate is coarser than the sites, the site
+takes the covariate cell under its own centre. Point sites always take the cell
+they lie in. Sites off the raster, or only on missing cells, get `missing`.
+
+If both `asm` and `r` have a CRS and they differ, this throws rather than
+reproject, which would interpolate the covariate. Pass `checkcrs = false` when
+they are the same CRS written two ways (an EPSG code and its WKT, say).
+"""
+function SE.addsitestats!(asm::Assemblage, r::AbstractRaster, colname::Union{String, Symbol} = Rasters.name(r);
+                          fun = mean, checkcrs = true)
+    isempty(string(colname)) &&
+        throw(ArgumentError("the raster has no name; pass one, as in `addsitestats!(asm, r, :elevation)`"))
+    SE.addsitestats!(asm, _sitevalues(asm, r; fun = fun, checkcrs = checkcrs), colname)
+    nothing
+end
+
+# A 1-D raster is also an AbstractVector, which addsitestats! has always taken
+# as one value per site. It still is: this method only settles the ambiguity
+# between that method and the one above.
+SE.addsitestats!(asm::Assemblage, r::AbstractRaster{<:Any, 1}, colname::Union{String, Symbol}) =
+    invoke(SE.addsitestats!, Tuple{Assemblage, AbstractVector, Union{String, Symbol}}, asm, r, colname)
+
+function SE.addsitestats!(asm::Assemblage, st::AbstractRasterStack; fun = mean, checkcrs = true)
+    for k in keys(st)
+        SE.addsitestats!(asm, st[k], k; fun = fun, checkcrs = checkcrs)
+    end
+    nothing
+end
 
 # ----------------------------------------------------------------------------
 # coarsen (the raster-backed grid) — uses Rasters.aggregate under the hood

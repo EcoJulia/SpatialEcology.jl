@@ -69,6 +69,29 @@ asm = Assemblage(species, mask;
                  traits = DataFrame(name = ["sparrow", "finch", "owl"], mass = [25, 18, 900]))
 ```
 
+## Covariates from rasters
+
+A covariate raster (climate, elevation, land cover…) can be added to the site
+statistics directly. Each site gets the mean of the covariate cells that fall in
+it, so a covariate finer than the sites is averaged over each site; `fun`
+summarises it differently. The column is named after the raster unless you pass
+a name, and a `RasterStack` adds one column per layer:
+
+```@example raster
+elevation = Raster([100.0 * i + 10.0 * j for i in 1:12, j in 1:10],
+                   (X(0.75:0.5:6.25), Y(0.75:0.5:5.25)); name = :elevation)
+addsitestats!(asm, elevation)
+addsitestats!(asm, elevation, :relief; fun = x -> maximum(x) - minimum(x))
+first(sitestats(asm), 3)
+```
+
+A covariate coarser than the sites is read under each site's centre, and
+missing cells are skipped. The raster must use the sites' coordinate reference
+system; if both have a CRS and they differ, `addsitestats!` throws rather than
+reproject it. The same works for assemblages on `GridData` or `PointData`
+sites, and a table of points with coordinate columns can be added with
+`addsitestats!(asm, df, (:x, :y))` (see [`locatesites`](@ref)).
+
 ## Working with the assemblage
 
 The result is an ordinary SpatialEcology `Assemblage` — every operation

@@ -27,7 +27,7 @@ export RasterData, to_raster, to_rasterseries, richness_raster, domain, cellindi
 export nspecies, nsites, occupancy, richness, nrecords, sitenames, speciesnames, coordinates
 export occurring, noccurring, occupied, noccupied, occurrences, cooccurring
 export traits, sitestats, sitestatnames, traitnames, commatrix
-export addtraits!, addsitestats!
+export addtraits!, addsitestats!, locatesites
 export asquantiles, asquantiles!
 export coordstype
 export xcells, ycells, cells, xmin, xmax, ymin, ymax, xrange, yrange, xcellsize, ycellsize, cellsize, boundingbox #it is possible that I will export none of these
@@ -49,6 +49,7 @@ include("ComMatrix.jl")
 include("Subsetting.jl")
 include("GetandSetdata.jl")
 include("Gridfunctions.jl")
+include("Spatialjoins.jl")
 include("Grouping.jl")
 include("Operations.jl")
 include("Randomizations.jl")
