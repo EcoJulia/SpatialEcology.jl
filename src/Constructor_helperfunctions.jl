@@ -199,17 +199,26 @@ function _colindex(dat::DataFrames.DataFrame, c::Union{Symbol, AbstractString}, 
   i
 end
 
+# `sitecol` is a column of the coordinate table, or a vector of site names, one per coordinate row
+_namesgiven(sitecol) = sitecol isa AbstractVector
+
+function _givennames(sitecol::AbstractVector, nrows::Integer)
+  length(sitecol) == nrows || throw(DimensionMismatch("`sitecol` gives $(length(sitecol)) site names, but the coordinates have $nrows rows; pass one name per coordinate row, in the order of the rows"))
+  ("the `sitecol` vector", [String(string(x)) for x in sitecol])
+end
+
 # returns ([x y] matrix, site names, notes); the site names are `nothing` or
-# (column name, names as Strings)
+# (where they came from, names as Strings)
 function _readcoords(dat::DataFrames.DataFrame; xycols = nothing, sitecol = nothing)
   cols = names(dat)
   numeric = [eltypet(c) <: Real for c in eachcol(dat)]
-  si = sitecol === nothing ? nothing : _colindex(dat, sitecol, "sitecol")
+  given = _namesgiven(sitecol)
+  si = sitecol === nothing || given ? nothing : _colindex(dat, sitecol, "sitecol")
   if xycols !== nothing
     length(xycols) == 2 || throw(ArgumentError("`xycols` must give two columns, x then y"))
     xi, yi = _colindex(dat, xycols[1], "xycols"), _colindex(dat, xycols[2], "xycols")
     how = "xycols"
-    if si === nothing   # a single column besides x and y holds the site names
+    if si === nothing && !given   # a single column besides x and y holds the site names
       rest = setdiff(eachindex(cols), (xi, yi))
       length(rest) == 1 && (si = only(rest))
     end
@@ -218,7 +227,7 @@ function _readcoords(dat::DataFrames.DataFrame; xycols = nothing, sitecol = noth
     how = "the table's two columns"
   elseif si === nothing && length(cols) == 3 && count(!, numeric) == 1
     xi, yi = findall(numeric)
-    si = findfirst(!, numeric)
+    given || (si = findfirst(!, numeric))
     how = "guessed: the two numeric columns, in order"
   elseif si !== nothing && length(cols) == 3 && all(numeric[setdiff(1:3, si)])
     xi, yi = setdiff(1:3, si)
@@ -234,17 +243,22 @@ function _readcoords(dat::DataFrames.DataFrame; xycols = nothing, sitecol = noth
   note = "coordinates: x = `$(cols[xi])`, y = `$(cols[yi])` ($how)"
   unused = cols[setdiff(eachindex(cols), something.((xi, yi, si), 0))]
   isempty(unused) || (note *= "; not used: " * join(("`$c`" for c in unused), ", "))
-  sitenames = si === nothing ? nothing : (cols[si], [String(string(x)) for x in dat[!, si]])
+  sitenames = given ? _givennames(sitecol, DataFrames.nrow(dat)) :
+              si === nothing ? nothing : ("column `$(cols[si])`", [String(string(x)) for x in dat[!, si]])
+  given && (note *= "; site names from the `sitecol` vector")
   Matrix(dat[!, [xi, yi]]), sitenames, [note]
 end
 
 # returns (coordinate matrix, site names, notes), as `_readcoords`
 function _coordmatrix(coords::AbstractMatrix; xycols = nothing, sitecol = nothing)
-  sitecol === nothing || throw(ArgumentError("`sitecol` needs a coordinate table: a coordinate matrix has no site names"))
-  xycols === nothing && return coords, nothing, String[]
+  sitecol === nothing || _namesgiven(sitecol) ||
+    throw(ArgumentError("a coordinate matrix has no column of site names for `sitecol = $(repr(sitecol))`; pass the site names as a vector, `sitecol = names`, one per row"))
+  sitenames = sitecol === nothing ? nothing : _givennames(sitecol, size(coords, 1))
+  notes = sitecol === nothing ? String[] : ["coordinates: site names from the `sitecol` vector"]
+  xycols === nothing && return coords, sitenames, notes
   length(xycols) == 2 && all(c -> c isa Integer, xycols) ||
     throw(ArgumentError("for a coordinate matrix, `xycols` must be two column numbers"))
-  coords[:, collect(xycols)], nothing, ["coordinates: x = column $(xycols[1]), y = column $(xycols[2]) of the coordinate matrix (xycols)"]
+  coords[:, collect(xycols)], sitenames, vcat(["coordinates: x = column $(xycols[1]), y = column $(xycols[2]) of the coordinate matrix (xycols)"], notes)
 end
 
 function _coordmatrix(coords; xycols = nothing, sitecol = nothing)
@@ -253,33 +267,33 @@ function _coordmatrix(coords; xycols = nothing, sitecol = nothing)
 end
 
 # Pairs the sites of `occ` with the rows of `coords`; returns (occ, coords, note).
-# `coordnames` is `nothing` or (column name, names), from `_readcoords`.
+# `coordnames` is `nothing` or (where the names came from, names), from `_readcoords`.
 # `generated` says that the occurrence site names were made up from row numbers.
 function _aligncoords(occ::ComMatrix, coords::AbstractMatrix, coordnames, match::Bool, generated::Bool)
   coordnames === nothing &&
     return occ, coords, "sites are paired with coordinates by position (row i of the coordinates is site i), as the coordinates have no site names"
   col, cnames = coordnames
-  match || return occ, coords, "sites are paired with coordinates by position (`match_to_coords = false`), and coordinate column `$col` is not used"
+  match || return occ, coords, "sites are paired with coordinates by position (`match_to_coords = false`), and the site names in $col are not used"
 
   seen, repeated = Set{String}(), String[]
   for n in cnames
     n in seen ? push!(repeated, n) : push!(seen, n)
   end
-  isempty(repeated) || throw(ArgumentError("the coordinates' site column `$col` repeats $(_namepreview(unique(repeated))); each site needs a single row of coordinates"))
+  isempty(repeated) || throw(ArgumentError("the coordinates' site names ($col) repeat $(_namepreview(unique(repeated))); each site needs a single row of coordinates"))
 
   # occurrences without site names of their own take the coordinates' names
   generated = generated || sitenames(occ) == ["site$i" for i in 1:nsites(occ)]
   if generated
     length(cnames) == nsites(occ) || throw(DimensionMismatch("the occurrences have no site names, so their $(nsites(occ)) sites can only be paired with coordinates by position, but the coordinates have $(length(cnames)) rows"))
     renamed = ComMatrix{eltype(occurrences(occ))}(occurrences(occ), speciesnames(occ), cnames)
-    return renamed, coords, "sites are paired with coordinates by position, as the occurrences have no site names, and are named from coordinate column `$col` ($(_namepreview(cnames)))"
+    return renamed, coords, "sites are paired with coordinates by position, as the occurrences have no site names, and are named from $col ($(_namepreview(cnames)))"
   end
 
   idx = indexin(sitenames(occ), cnames)
   unmatched = sitenames(occ)[isnothing.(idx)]
-  isempty(unmatched) || throw(ArgumentError("$(length(unmatched)) of the $(nsites(occ)) occurrence sites have no row in the coordinates' site column `$col`: $(_namepreview(unmatched, 5)) (the coordinates name $(_namepreview(cnames))). Sites are matched to coordinates by name: make the names agree, choose the site column with `sitecol`, or pass `match_to_coords = false` to pair them by position."))
+  isempty(unmatched) || throw(ArgumentError("$(length(unmatched)) of the $(nsites(occ)) occurrence sites have no row in the coordinates' site names ($col): $(_namepreview(unmatched, 5)) (the coordinates name $(_namepreview(cnames))). Sites are matched to coordinates by name: make the names agree, choose the site column with `sitecol`, or pass `match_to_coords = false` to pair them by position."))
   idx = Int.(idx)
-  note = "sites matched to coordinates by name, using column `$col`"
+  note = "sites matched to coordinates by name, using $col"
   idx == eachindex(idx) || (note *= "; the coordinate rows were reordered to the order of the sites")
   extra = length(cnames) - nsites(occ)
   extra > 0 && (note *= "; $extra coordinate rows for sites that are not in the occurrences were dropped")

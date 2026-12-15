@@ -72,8 +72,9 @@ Any other table is an `ArgumentError` that asks for `xycols`.
 
 The site names of a coordinate table are in the column given by `sitecol`;
 otherwise in its one column that is not numeric, or, with `xycols` given, in
-its one column besides x and y. Names are compared as strings, so numeric site
-IDs work.
+its one column besides x and y. `sitecol` can also be a vector of site names,
+one per coordinate row and in the same order; this works for a coordinate matrix
+too. Names are compared as strings, so numeric site IDs work.
 
 # Pairing sites with coordinates
 - If the coordinates have site names, each site is **matched by name**: the
@@ -84,15 +85,18 @@ IDs work.
   name column read with `sitecolumns = false`, whose sites are numbered, or a
   matrix whose sites are called `site1`, `site2`, …), sites are paired with
   coordinates by position and take their names from the coordinates.
-- If the coordinates are a matrix, have no site column, or
-  `match_to_coords = false`, sites are paired **by position**: row `i` of the
-  coordinates belongs to site `i`.
+- If the coordinates have no site names (a matrix without `sitecol`, or a
+  table without a site column), or `match_to_coords = false`, sites are paired
+  **by position**: row `i` of the coordinates belongs to site `i`.
 
 # Keywords
 - `format`, `valuetype`, `sitecolumns`: how to read an occurrence table; see
   [`ComMatrix`](@ref).
 - `xycols = nothing`: the coordinate columns, x first, e.g. `xycols = (:lon, :lat)`.
-- `sitecol = nothing`: the coordinates' site-name column, e.g. `sitecol = :cell`.
+- `sitecol = nothing`: the coordinates' site-name column, e.g. `sitecol = :cell`,
+  or a vector of site names, one per coordinate row, e.g. `sitecol = cellids`.
+  A vector whose length differs from the number of coordinate rows is a
+  `DimensionMismatch`.
 - `match_to_coords = true`: match sites to coordinates by name when the
   coordinates have site names; `false` pairs them by position.
 - `cdtype = SpatialEcology.auto`: `SpatialEcology.griddata` reads the

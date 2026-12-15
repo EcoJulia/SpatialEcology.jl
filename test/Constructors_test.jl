@@ -243,6 +243,20 @@ const SE = SpatialEcology
         @test coordinates(Assemblage(ids, idcoords; xycols = (:lon, :lat), verbose = false))[:, 1] == [1.0, 2.0, 3.0]
         @test_throws ArgumentError Assemblage(ids, [1.0 0.0; 2.0 0.0; 3.0 0.0]; sitecol = 1, verbose = false)
 
+        # site names given as a vector, one per coordinate row
+        mat = [3.0 0.0; 1.0 0.0; 2.0 0.0]
+        @test coordinates(Assemblage(ids, mat; sitecol = ["30", "10", "20"], verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test coordinates(Assemblage(ids, mat; sitecol = [30, 10, 20], verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test coordinates(Assemblage(ids, mat; sitecol = [30, 10, 20], xycols = (1, 2), verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        @test_logs (:info, r"site names from the `sitecol` vector[\s\S]*matched to coordinates by name, using the `sitecol` vector; the coordinate rows were reordered") Assemblage(ids, mat; sitecol = [30, 10, 20])
+        @test coordinates(Assemblage(ids, idcoords; sitecol = idcoords.id, xycols = (:lon, :lat), verbose = false))[:, 1] == [1.0, 2.0, 3.0]
+        # the vector wins over a site column in the table
+        @test coordinates(Assemblage(cm, shuffled; sitecol = ["a", "b", "c"], verbose = false))[:, 1] == [3.0, 2.0, 1.0]
+        @test_throws DimensionMismatch Assemblage(ids, mat; sitecol = ["30", "10"], verbose = false)
+        @test_throws DimensionMismatch Assemblage(cm, shuffled; sitecol = ["a", "b", "c", "d"], verbose = false)
+        @test_throws ArgumentError Assemblage(ids, mat; sitecol = ["30", "10", "99"], verbose = false)
+        @test sitenames(Assemblage(ComMatrix(Bool[1 0 1]), mat; sitecol = ["x", "y", "z"], verbose = false)) == ["x", "y", "z"]
+
         # occurrence tables are matched too
         phylo = DataFrame(site = ["a", "b", "c"], abu = 1, species = ["sp1", "sp2", "sp2"])
         @test coordinates(Assemblage(phylo, shuffled; verbose = false))[:, 1] == [1.0, 2.0, 3.0]
