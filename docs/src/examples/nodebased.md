@@ -54,17 +54,6 @@ coord.cell = string.(coord.cell)
 tyrants = Assemblage(phylocom, coord)
 ```
 
-!!! note
-    The constructor does not match the site columns by name yet: it pairs the
-    sites, in the order they first appear in the phylocom table, with the rows
-    of the coordinate table in their order
-    ([#47](https://github.com/EcoJulia/SpatialEcology.jl/issues/47)). The two
-    files used here are in the same order, as this check shows:
-
-    ```@example nodebased
-    unique(phylocom.Plot) == coord.cell
-    ```
-
 Let's have a look at the data:
 
 ```@example nodebased
