@@ -38,13 +38,6 @@ sites as rows (and species as columns)
 amph = Assemblage(amphdata[!, 4:end],amphdata[!, 1:3], sitecolumns = false)
 ```
 
-!!! note
-    The constructor does not use the names in the coordinate table yet. The
-    sites are numbered in row order (`"1"`, `"2"`, …), and each row of
-    coordinates is paired with the site in the same row of the occurrence
-    table. Matching sites to coordinates by name is tracked in
-    [#47](https://github.com/EcoJulia/SpatialEcology.jl/issues/47).
-
 Plotting recipes are defined for `Assemblage` objects, so plotting the object
 gives a richness map
 ```@example tutorial
