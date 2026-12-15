@@ -4,7 +4,8 @@
 Pages = ["data.md"]
 ```
 
-Put texts here
+These functions read and add the species traits and site statistics of an
+`Assemblage`, and return the occurrences of single species or sites.
 
 
 ## Index

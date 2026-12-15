@@ -4,7 +4,8 @@
 Pages = ["getters.md"]
 ```
 
-Put texts here
+These functions summarize an `Assemblage` or a `ComMatrix`, and return its
+species, sites and coordinates.
 
 
 ## Index
