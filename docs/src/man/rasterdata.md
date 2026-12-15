@@ -41,22 +41,18 @@ asm = Assemblage(species, mask)
 Inputs in either `(X, Y)` or `(Y, X)` dimension order are accepted — rasters
 read from disk (e.g. GeoTIFFs) are often `(Y, X)` — and are normalized
 internally, so coordinates always come out correctly. Each species layer is
-checked to share the mask's dimensions and extent.
+checked to share the mask's dimensions and extent, and to have no CRS other
+than the mask's.
 
 The assemblage keeps the mask raster as its domain, so the grid's dimensions,
 extent and coordinate reference system travel with it through views, `copy`,
 `coarsen` and `to_raster`. `crs(asm)` returns the CRS (a GeoFormatTypes value
-such as `EPSG(4326)`), or `nothing` if the rasters had none:
+such as `EPSG(4326)`) of the mask, or of the species layers if the mask has
+none, or `nothing` if the rasters had none:
 
 ```@example raster
 crs(Assemblage(Rasters.setcrs(species, EPSG(4326))))
 ```
-
-!!! note
-    For now the CRS is read from the mask alone. When you pass a mask, give it
-    the CRS as well, e.g. `Rasters.setcrs(mask, crs(species))`: a CRS that only
-    the species layers carry is ignored
-    ([#110](https://github.com/EcoJulia/SpatialEcology.jl/issues/110)).
 
 Assemblages built from a coordinate matrix (`GridData` or `PointData` sites)
 carry no CRS, and `crs` returns `nothing` for them.
@@ -86,8 +82,10 @@ nspecies(v), nsites(v)
 ## Converting back to rasters
 
 `to_raster` scatters a per-site vector back onto the full grid (cells outside the
-domain become `missing`); `richness_raster` is a shortcut for site richness, and
-`to_rasterseries` round-trips the occurrences to one raster per species:
+domain become `missing`, or `NaN` for floating-point values and `false` for
+`Bool` ones, which Rasters also reads as missing); `richness_raster` is a
+shortcut for site richness, and `to_rasterseries` round-trips the occurrences
+to one raster per species:
 
 ```@example raster
 richness_raster(asm)
@@ -96,13 +94,6 @@ richness_raster(asm)
 ```@example raster
 to_raster(Float64.(richness(asm)), asm)
 ```
-
-!!! note
-    Cells outside the domain currently take `NaN` for floating-point values,
-    which Rasters treats as missing, but `0` for integer values, such as those
-    of `richness_raster`. Rasters then treats sites with zero richness as missing
-    too ([#111](https://github.com/EcoJulia/SpatialEcology.jl/issues/111)).
-    Convert the values to `Float64` first, as above, to keep the two apart.
 
 These work on views too — a site subset is drawn on the same map, with
 unselected cells left missing.

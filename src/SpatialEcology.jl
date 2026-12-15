@@ -65,9 +65,9 @@ include("PlotRecipes.jl")
 
 Scatter `values`, one per site of the raster-backed assemblage `asm` (or of a
 site view of it), onto its [`domain`](@ref) raster. Cells without a site take
-`missingval`, which defaults to `NaN` for floating-point values and to `0`
-otherwise; issue #111 is about making these cells `missing`. Needs Rasters to be
-loaded.
+`missingval`, which defaults to `NaN` for floating-point values, `false` for
+`Bool` values and `missing` otherwise; Rasters reads all three as missing. Needs
+Rasters to be loaded.
 """
 function to_raster end
 
@@ -84,8 +84,8 @@ function to_rasterseries end
     richness_raster(asm)
 
 The species richness of each site of the raster-backed assemblage `asm`, as a
-raster made by [`to_raster`](@ref): cells without a site are `0`, the same as
-sites without species (issue #111). Needs Rasters to be loaded.
+raster made by [`to_raster`](@ref): cells without a site are `missing`, while
+sites without species are `0`. Needs Rasters to be loaded.
 """
 function richness_raster end
 

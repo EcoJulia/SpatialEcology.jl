@@ -147,12 +147,33 @@ Base.show(io::IO, rd::SubRasterData) =
 # constructors:  rasters  ->  Assemblage
 # ----------------------------------------------------------------------------
 
+# The CRS of the domain: the mask's, or else the one the species layers carry.
+# A mask or layer without a CRS says nothing about it, but two that differ are
+# an error, as the sites would then sit on the wrong cells of one of them.
+function _domaincrs(mask, layers, sp_names)
+    c, from = crs(mask), "the mask"
+    for (layer, name) in zip(layers, sp_names)
+        lc = crs(layer)
+        isnothing(lc) && continue
+        if isnothing(c)
+            c, from = lc, "the species layer $name"
+        elseif lc != c
+            throw(ArgumentError("the species layer $name has the CRS $lc, " *
+                                "but $from has $c"))
+        end
+    end
+    return c
+end
+
 # Shared builder. `layers` is a vector of per-species Bool rasters, `sp_names`
 # their names. Both the mask and every layer are normalized to canonical (X, Y)
-# order, and each layer is validated to share the mask's dims/extent.
+# order, and each layer is validated to share the mask's dims/extent. The mask
+# becomes the domain, so it is given the layers' CRS if it has none.
 function _assemblage(layers, sp_names, mask;
                      sitestats::DataFrame, traits::DataFrame)
     maskc  = _boolmask(mask)
+    c      = _domaincrs(maskc, layers, sp_names)
+    isnothing(crs(maskc)) && !isnothing(c) && (maskc = Rasters.setcrs(maskc, c))
     n_site = count(maskc)
 
     cols = map(layers) do r
@@ -216,16 +237,23 @@ end
 SE.to_raster(values::AbstractVector, asm::SEAssemblage; kwargs...) = SE.to_raster(values, getcoords(places(asm)); kwargs...)
 
 # `missingval` is the value off-domain (non-site) cells take in the output
-# raster. It defaults to `NaN` for floats and `zero` otherwise (the historical
-# behaviour); pass e.g. `missingval = NaN` to scatter an integer count vector
-# onto a float raster whose off-domain cells render as missing/transparent.
+# raster, and the raster's `missingval`. It defaults to `NaN` for floats,
+# `false` for Bool (a range, as `to_rasterseries` and the masks have it) and
+# `missing` otherwise, so that no site value is mistaken for an off-domain
+# cell. A `zero` default made Rasters treat zero-richness sites as missing.
+_offdomain(::Type{T}) where {T <: AbstractFloat} = T(NaN)
+_offdomain(::Type{Bool}) = false
+_offdomain(::Type) = missing
+
 function SE.to_raster(values::AbstractVector, rd::AnyRasterData;
-                      missingval = eltype(values) <: AbstractFloat ? eltype(values)(NaN) : zero(eltype(values)))
+                      missingval = _offdomain(eltype(values)))
     length(values) == length(rd.cellinds) ||
         throw(DimensionMismatch("got $(length(values)) values for $(length(rd.cellinds)) sites"))
     T   = promote_type(eltype(values), typeof(missingval))
     mv  = convert(T, missingval)
-    out = Raster(fill(mv, dims(rd.mask)); missingval = mv)
+    # `fill(mv, …)` would type the array by `mv` alone, so `missing` gave an
+    # Array{Missing} that could not take the values
+    out = Raster(fill!(Array{T}(undef, size(rd.mask)), mv), dims(rd.mask); missingval = mv)
     out[rd.cellinds] .= values
     out
 end
