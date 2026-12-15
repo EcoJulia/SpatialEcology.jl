@@ -20,8 +20,10 @@ The package originated as a port of the R package `nodiv`, available from CRAN.
 - Types:
   - Assemblage (holds presence-absence information along with information on traits and sites)
   - ComMatrix (presence-absence matrix)
-  - SpatialData (Grid or Point data with site information)
+  - Locations (grid, point or raster sites, with their site statistics)
+
+With [Rasters.jl](https://github.com/rafaqz/Rasters.jl) loaded, assemblages can also be built from rasters and converted back to them.
 
 ## Relevant other packages
 
-This package is part of the [EcoJulia](https://ecojulia.org) organisation, which aims to bring together a coherent set of packages for ecological data analysis.For other relevant packages check the [BioJulia](https://biojulia.net) organisation focusing on molecular biology, and the [JuliaGeo](https://juliageo.org/) organisation focusing on geographical data analysis. A long-term goal of the EcoJulia organisation is to interface as seamlessly as possible with these projects to create an integrated data analysis framework for julia.
+This package is part of the [EcoJulia](https://ecojulia.org) organisation, which aims to bring together a coherent set of packages for ecological data analysis.For other relevant packages check the [BioJulia](https://biojulia.dev) organisation focusing on molecular biology, and the [JuliaGeo](https://juliageo.org/) organisation focusing on geographical data analysis. A long-term goal of the EcoJulia organisation is to interface as seamlessly as possible with these projects to create an integrated data analysis framework for julia.

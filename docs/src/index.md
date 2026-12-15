@@ -25,6 +25,7 @@ Pages = [
     "man/data.md",
     "man/subsetting.md",
     "man/randomization.md",
+    "man/rasterdata.md",
     "examples/nodebased.md"
 ]
 Depth = 1
