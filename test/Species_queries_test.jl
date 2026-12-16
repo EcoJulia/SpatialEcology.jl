@@ -91,4 +91,17 @@ import EcoBase
         @test occurring(com) == occurring(view(com)) == [1, 2]
         @test occupied(com) == occupied(view(com)) == [1, 2]
     end
+
+    @testset "a view does not copy the site names" begin
+        n = 5000
+        big = Assemblage(ComMatrix(sprand(StableRNG(2), Bool, 3, n, 0.1)), rand(StableRNG(3), n, 2), cdtype = SE.pointdata, verbose = false)
+        viewbytes(a, sites) = @allocated view(a, sites = sites)
+        for a in (big, view(big, sites = 1:n-1))
+            viewbytes(a, [3, 1])
+            @test viewbytes(a, [3, 1]) < sizeof(sitenames(a)) / 4
+            # names still select, in the order given
+            picked = sitenames(a)[[7, 2]]
+            @test sitenames(view(a, sites = picked)) == sitenames(view(a, sites = Symbol.(picked))) == picked
+        end
+    end
 end
