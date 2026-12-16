@@ -284,6 +284,43 @@ using Test
         @test isempty(Test.detect_ambiguities(SpatialEcology; recursive = true))
     end
 
+    @testset "the transpose is built by the first species query" begin
+        has(c) = SpatialEcology._hastranspose(occurrences(c))
+        m = sprand(StableRNG(3), Bool, 12, 10, 0.4)
+        com = ComMatrix(m)
+        asm = Assemblage(com, rand(StableRNG(4), 10, 2))
+        @test !has(com) && !has(copy(com)) && !has(com[1:5, :]) && !has(asm)
+        # what needs only the matrix does not build it
+        counts = vec(sum(Matrix(m), dims = 2))
+        @test occupancy(com) == speciestotals(com) == counts
+        richness(com), occurring(com), occupied(com), nrecords(com), occupied(view(com), 1)
+        coarsen(asm, 1), copy(view(asm, sites = 1:4)), sprint(show, com)
+        @test !has(com)
+
+        for query in (occupied, noccupied, getspecies)
+            c = copy(com)
+            query(c, 2)
+            @test has(c)
+            t = SpatialEcology.transposed(occurrences(c))
+            @test t == permutedims(m)
+            query(c, 3)
+            @test SpatialEcology.transposed(occurrences(c)) === t   # kept, not rebuilt
+            @test occupancy(c) == counts        # the same counts read from the transpose
+            @test !has(copy(c))
+            c[2, 1] = !c[2, 1]
+            @test !has(c)                       # dropped by a write
+            @test occupied(c, 2) == findall(Matrix(occurrences(c))[2, :])
+        end
+
+        # threads that race to build it all get the right answer
+        c = copy(com)
+        answers = Vector{Vector{Int}}(undef, 12)
+        Threads.@threads for i in 1:12
+            answers[i] = occupied(c, i)
+        end
+        @test answers == [findall(Matrix(m)[i, :]) for i in 1:12]
+    end
+
     @testset "fast occupied / noccupied / thingoccurrences via occurrences_t" begin
         # occupied(com, integer) — fast path uses occ_t column, must agree with slow fallback
         for i in 1:nspecies(cmb)

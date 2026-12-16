@@ -90,7 +90,6 @@ mutable struct ComMatrix{D} <: AbstractComMatrix{D}
     # dropped in place); other sparse matrices are converted.
     function ComMatrix{D}(occ::SparseArrays.AbstractSparseMatrixCSC{D}, spn::AbstractVector{<:AbstractString}, sin::AbstractVector{<:AbstractString}) where {D}
         W = occ isa SparseMatrixCSC{D, Int} ? OccMatrix(occ) : OccMatrix(SparseMatrixCSC{D, Int}(occ))
-        transposed(W)   # build the transpose up front, so the first species query is fast
         new(W, String.(spn), String.(sin))
     end
 end

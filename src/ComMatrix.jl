@@ -137,10 +137,13 @@ noccupied(com::ComMatrix, idx::Integer) = length(nzrange(transposed(com.occurren
 noccupied(com::ComMatrix, idx) = noccupied(com, asindices(idx, speciesnames(com)))
 
 # For Bool assemblages, per-species counts are the colptr differences of the
-# transpose (O(n_species) read), not a rowval scan of the occurrences (O(nnz_total)).
-# This counts stored entries, which is right because OccMatrix never stores zeros.
-occupancy(com::ComMatrix{Bool}) =
-    Vector{Int}(diff(SparseArrays.getcolptr(transposed(com.occurrences))))
+# transpose (O(n_species) read). Without one, a scan of the occurrences
+# (O(nnz_total)) is cheaper than building it only to count.
+# Both count stored entries, which is right because OccMatrix never stores zeros.
+function occupancy(com::ComMatrix{Bool})
+    W = com.occurrences
+    _hastranspose(W) ? Vector{Int}(diff(SparseArrays.getcolptr(transposed(W)))) : rowsum(W)
+end
 speciestotals(com::ComMatrix{Bool}) = occupancy(com)
 
 size(com::AbstractComMatrix) = size(occurrences(com))
