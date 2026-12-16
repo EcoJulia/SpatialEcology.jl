@@ -7,10 +7,11 @@ The storage behind a `ComMatrix`: its species × sites occurrence matrix, held a
 `SparseMatrixCSC`, together with the transpose (sites × species). The matrix is
 compressed by column, so reading a site is cheap but reading a species means
 scanning every column; in the transpose a species is a column, so per-species
-queries (`occupied(com, sp)`, `noccupied`, `getspecies`) read it instead. It
-takes as much memory as the matrix itself, so it is built by the first such query,
-not before, and kept until the occurrences change. Threads that make that first
-query at the same time may each build one; they are equal, and one is kept.
+queries (`occupied(com, sp)`, `noccupied`, `getspecies`, Bool `occupancy`) read
+it instead. It takes as much memory as the matrix itself, so it is built by the
+first such query, not before, and kept until the occurrences change. Threads that
+make that first query at the same time may each build one; they are equal, and one
+is kept.
 
 `OccMatrix` is an `AbstractSparseMatrixCSC`, so SparseArrays' sparse methods work
 on it directly, and `occurrences(com)` returns it.
@@ -58,7 +59,6 @@ _csc(W::OccMatrix) = W.csc
 The sites × species transpose of `occ`, built on first use.
 """
 transposed(W::OccMatrix) = (t = W.t; t === nothing ? (W.t = permutedims(W.csc)) : t)
-_hastranspose(W::OccMatrix) = W.t !== nothing
 
 """
     invalidate!(occ::OccMatrix)

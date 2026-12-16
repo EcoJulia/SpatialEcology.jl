@@ -285,27 +285,26 @@ using Test
     end
 
     @testset "the transpose is built by the first species query" begin
-        has(c) = SpatialEcology._hastranspose(occurrences(c))
+        has(c) = occurrences(c).t !== nothing
         m = sprand(StableRNG(3), Bool, 12, 10, 0.4)
         com = ComMatrix(m)
         asm = Assemblage(com, rand(StableRNG(4), 10, 2))
         @test !has(com) && !has(copy(com)) && !has(com[1:5, :]) && !has(asm)
         # what needs only the matrix does not build it
-        counts = vec(sum(Matrix(m), dims = 2))
-        @test occupancy(com) == speciestotals(com) == counts
         richness(com), occurring(com), occupied(com), nrecords(com), occupied(view(com), 1)
         coarsen(asm, 1), copy(view(asm, sites = 1:4)), sprint(show, com)
         @test !has(com)
 
-        for query in (occupied, noccupied, getspecies)
+        counts = vec(sum(Matrix(m), dims = 2))
+        for query in (c -> occupied(c, 2), c -> noccupied(c, 2), c -> getspecies(c, 2), occupancy, speciestotals)
             c = copy(com)
-            query(c, 2)
+            query(c)
             @test has(c)
             t = SpatialEcology.transposed(occurrences(c))
             @test t == permutedims(m)
-            query(c, 3)
+            query(c)
             @test SpatialEcology.transposed(occurrences(c)) === t   # kept, not rebuilt
-            @test occupancy(c) == counts        # the same counts read from the transpose
+            @test occupancy(c) == speciestotals(c) == counts
             @test !has(copy(c))
             c[2, 1] = !c[2, 1]
             @test !has(c)                       # dropped by a write
