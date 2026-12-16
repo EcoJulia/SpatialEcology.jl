@@ -35,9 +35,19 @@ end
 
 colsum(x::AbstractSparseCSC{Bool}) = diff(SparseArrays.getcolptr(x))
 
+# Reads only the columns in the view, so a small view of a large matrix is fast.
 function colsum(x::SubArray{T,2,P}) where {T,P<:AbstractSparseCSC}
-    pi = parentindices(x)
-    (sparse(ones(Int, length(pi[1])), pi[1], ones(Int, length(pi[1])), 1, size(x.parent, 1)) * x.parent)[pi[2]]
+    rows, cols = parentindices(x)
+    times = zeros(Int, size(x.parent, 1))   # how often the view holds each row
+    for r in rows
+        times[r] += 1
+    end
+    rv, nz = rowvals(x.parent), nonzeros(x.parent)
+    ret = zeros(typeof(zero(T) * 1), length(cols))
+    @inbounds for (k, c) in enumerate(cols), i in nzrange(x.parent, c)
+        ret[k] += nz[i] * times[rv[i]]
+    end
+    ret
 end
 
 # Functions for finding nonzero rows and columns from Dan Getz, http://stackoverflow.com/questions/43968445/identify-which-rows-or-columns-have-values-in-sparse-matrix

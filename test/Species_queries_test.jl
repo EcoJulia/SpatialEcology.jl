@@ -68,7 +68,8 @@ import EcoBase
                 @test occupied(o, 1) == sitesof(sub, 1)
                 @test noccupied(o, [1]) == length(sitesof(sub, 1))
             end
-            @test vec(sitetotals(commatrix(v))) == vec(sum(sub, dims = 1))
+            @test sitetotals(commatrix(v)) == vec(sum(sub, dims = 1))
+            @test sitetotals(commatrix(v)) isa Vector{Int}
             @test vec(speciestotals(commatrix(v))) == vec(sum(sub, dims = 2))
         end
     end

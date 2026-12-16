@@ -3,6 +3,7 @@
 - **fixed:** `occurring`, `occupied`, `noccurring` and `noccupied` left out species and sites whose values sum to zero or less, in data with negative values.
 - **fixed:** `xmax` and `ymax` of a raster-backed `Assemblage` returned the smallest coordinate when the raster's axis descends, as Y does in north-up rasters. They now agree with those of its `places`.
 - **performance:** `occurring`, `occupied`, `richness` and `occupancy` use the sparse methods for views again. Since 0.10.0 they had gone through EcoBase's generic ones, which are tens to hundreds of times slower on large views.
+- **performance:** `sitetotals` of a view reads only the sites in the view, not the whole parent matrix. It returns a `Vector`, as for a `ComMatrix`, instead of a `SparseVector`.
 - **performance:** `occupied`, `noccupied` and `getspecies` for a species of an `Assemblage` read the stored transpose, as they already did for its `ComMatrix`. `getspecies(asm, species)` therefore returns a copy, as `getspecies(com, species)` does, so writing into the result no longer changes the assemblage.
 
 # version 0.12.0
