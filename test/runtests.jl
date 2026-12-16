@@ -1,5 +1,6 @@
 
 include("ComMatrix_test.jl")
+include("Species_queries_test.jl")
 include("Constructors_test.jl")
 include("Grid_and_points_test.jl")
 include("Views_test.jl")

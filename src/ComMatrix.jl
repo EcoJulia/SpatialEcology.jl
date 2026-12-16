@@ -9,8 +9,10 @@ macro forward_func(ex, fs)
     nothing)
 end
 
-@forward_func SEAssemblage.occ nthings, nplaces, occupancy, richness, nrecords, thingnames
-@forward_func SEThings.commatrix nthings, nplaces, thingnames, placenames, occupancy, richness, nrecords, occurring, occupied
+# The species queries are forwarded so that they read the transpose the ComMatrix
+# keeps; EcoBase's methods for assemblages scan the whole occurrence matrix.
+@forward_func SEAssemblage.occ nthings, nplaces, occupancy, richness, nrecords, thingnames, occupied, noccupied, thingoccurrences
+@forward_func SEThings.commatrix nthings, nplaces, thingnames, placenames, occupancy, richness, nrecords, occurring, occupied, noccupied, thingoccurrences
 @forward_func SEAssemblage.site placenames
 
 
@@ -51,9 +53,9 @@ function occupied(com::ComMatrix, idx::Integer)
     t = transposed(com.occurrences)
     rowvals(t)[nzrange(t, idx)]
 end
-occupied(com::ComMatrix, idx::AbstractVector{<:Integer}) =
-    nzrows(view(transposed(com.occurrences), :, idx))
-occupied(com::ComMatrix, idx) = occupied(com, asindices(idx, speciesnames(com)))
+occupied(com::ComMatrix, idx::Union{AbstractString, Symbol}) = occupied(com, asindices(idx, speciesnames(com)))
+occupied(com::ComMatrix, idx) = _occupied(com, asindices(idx, speciesnames(com)))
+_occupied(com::ComMatrix, idx) = nzrows(view(transposed(com.occurrences), :, idx))
 
 const nspecies = nthings
 
@@ -84,7 +86,7 @@ const getspecies = thingoccurrences
     getspecies(com, species)
 
 The occurrences of one species, given by position or name, in every site of
-`com`, as a vector.
+`com`, as a vector. Several species give a species × sites matrix.
 """
 thingoccurrences(com::AbstractComMatrix, idx) = thingoccurrences(occurrences(com), asindices(idx, thingnames(com)))
 
@@ -94,8 +96,11 @@ thingoccurrences(com::AbstractComMatrix, idx) = thingoccurrences(occurrences(com
 # into the transpose would go stale after the next write, and writing through it
 # would change the transpose but not the occurrences.
 thingoccurrences(com::ComMatrix, idx::Integer) = transposed(com.occurrences)[:, idx]
-thingoccurrences(com::ComMatrix, idx) =
+thingoccurrences(com::ComMatrix, idx::Union{AbstractString, Symbol}) =
     thingoccurrences(com, asindices(idx, thingnames(com)))
+# Several species: a species × sites copy, for the same reason.
+thingoccurrences(com::ComMatrix, idx) =
+    permutedims(transposed(com.occurrences)[:, asindices(idx, thingnames(com))])
 
 const getsite = placeoccurrences
 
@@ -134,7 +139,9 @@ speciestotals(com::AbstractComMatrix) = vec(rowsum(com.occurrences))
 
 # Fast range-size count without allocating the sites vector: O(1) per species.
 noccupied(com::ComMatrix, idx::Integer) = length(nzrange(transposed(com.occurrences), idx))
-noccupied(com::ComMatrix, idx) = noccupied(com, asindices(idx, speciesnames(com)))
+noccupied(com::ComMatrix, idx::Union{AbstractString, Symbol}) = noccupied(com, asindices(idx, speciesnames(com)))
+# Several species: the sites holding any of them, so overlaps are counted once.
+noccupied(com::ComMatrix, idx) = length(occupied(com, idx))
 
 # For Bool assemblages, per-species counts are the colptr differences of the
 # transpose (O(n_species) read), not a rowval scan of the occurrences (O(nnz_total)).

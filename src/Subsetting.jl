@@ -82,7 +82,7 @@ function view(lo::SELocations, sites)
 end
 
  function view(asm::SEAssemblage{D}; species = 1:nspecies(asm), sites = 1:nsites(asm), dropsites = false, dropspecies = false, dropempty = false) where D
-    sit = asindices(sites, sitenames(asm))
+    sit = asindices(sites, asm.site.sitestats[!, :sites])   # sitenames(asm) would copy them
     spec = asindices(species, speciesnames(asm))
     occ = view(asm.occ, species = spec, sites = sit)
     site = view(asm.site, sit)

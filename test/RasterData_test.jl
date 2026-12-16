@@ -110,6 +110,19 @@ using SpatialEcology: RasterData, SubRasterData, indices, getcoords, places  # n
     # The edges each grid reports, and the cell centres EcoBase derives from
     # them, follow the lookup rather than being rebuilt from a start and a
     # step - so they work for a descending axis and for a varying one.
+    # `ymax` is the largest coordinate at every level, whichever way Y runs
+    @testset "the extent does not depend on the lookup's direction" begin
+        for ys in (1.0:5.0, 5.0:-1.0:1.0), xs in (1.0:4.0, 4.0:-1.0:1.0)
+            r = Raster(trues(4, 5), (X(xs), Y(ys)); name = :sp)
+            full = Assemblage(RasterStack((sp = r,)))
+            for a in (full, view(full, sites = 1:3)), o in (a, places(a), getcoords(places(a)))
+                @test (xmin(o), xmax(o), ymin(o), ymax(o)) == (1.0, 4.0, 1.0, 5.0)
+                b = boundingbox(o)
+                @test (b.xmin, b.xmax, b.ymin, b.ymax) == (1.0, 4.0, 1.0, 5.0)
+            end
+        end
+    end
+
     @testset "xedges/yedges follow the lookup" begin
         centres(e) = (e[1:(end - 1)] .+ e[2:end]) ./ 2
         for (label, xd, yd) in
