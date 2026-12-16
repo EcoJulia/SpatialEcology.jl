@@ -8,8 +8,10 @@ The storage behind a `ComMatrix`: its species × sites occurrence matrix, held a
 compressed by column, so reading a site is cheap but reading a species means
 scanning every column; in the transpose a species is a column, so per-species
 queries (`occupied(com, sp)`, `noccupied`, `getspecies`, Bool `occupancy`) read
-it instead. The transpose is built when first asked for and kept until the
-occurrences change.
+it instead. It takes as much memory as the matrix itself, so it is built by the
+first such query, not before, and kept until the occurrences change. Threads that
+make that first query at the same time may each build one; they are equal, and one
+is kept.
 
 `OccMatrix` is an `AbstractSparseMatrixCSC`, so SparseArrays' sparse methods work
 on it directly, and `occurrences(com)` returns it.
