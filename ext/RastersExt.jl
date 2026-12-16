@@ -129,6 +129,13 @@ for f in (:xmin, :xmax, :ymin, :ymax, :xcellsize, :ycellsize, :xcells, :ycells, 
     @eval SE.$f(l::SubLocations{<:SubRasterData}) = SE.$f(l.coords)
 end
 
+# EcoBase reads an assemblage's `xmax`/`ymax` as the last of its `xrange`/`yrange`,
+# which is the smallest coordinate where the lookup descends, as Y does in a
+# north-up raster. Ask the RasterData, as the places above do.
+for f in (:xmax, :ymax)
+    @eval SE.$f(asm::SEAssemblage{<:Any, <:Any, <:SE.SELocations{<:AnyRasterData}}) = SE.$f(getcoords(places(asm)))
+end
+
 # The coordinate reference system, read off the domain raster, at every level
 # that holds one, so `crs(asm)` works the way `crs(raster)` does. Rasters'
 # exported `crs` is `GeoInterface.crs`, and these extend it for our own types.

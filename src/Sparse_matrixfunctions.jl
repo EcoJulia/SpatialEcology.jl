@@ -1,8 +1,19 @@
 
-# Generic column/row sums. These were historically provided by EcoBase, which no
-# longer exports them; the Bool and SubArray specializations below override these
-# fast paths. Shape (1×N / N×1) is kept to match the old EcoBase behaviour — call
-# sites wrap these in `vec` (see sitetotals/speciestotals).
+# colsum, rowsum, nzrows and nzcols are this package's own functions, not EcoBase's
+# of the same names. EcoBase's `occurring`, `occupied`, `richness` and `occupancy`
+# call EcoBase's, so for occurrence matrices and views of them those are pointed
+# here. Only for our own storage: methods for every sparse matrix would also change
+# what other packages get from EcoBase, as these count stored entries, which is
+# only right because an OccMatrix never stores zeros.
+const _Occurrences = Union{OccMatrix, SubArray{<:Any, 2, <:OccMatrix}}
+EcoBase.colsum(x::_Occurrences) = colsum(x)
+EcoBase.rowsum(x::_Occurrences) = rowsum(x)
+EcoBase.nzrows(x::_Occurrences) = nzrows(x)
+EcoBase.nzcols(x::_Occurrences) = nzcols(x)
+
+# Generic column/row sums, which the Bool and SubArray methods below specialize.
+# Shape (1×N / N×1) matches EcoBase's — call sites wrap these in `vec` (see
+# sitetotals/speciestotals).
 colsum(x::AbstractMatrix) = sum(x, dims = 1)
 rowsum(x::AbstractMatrix) = sum(x, dims = 2)
 
@@ -30,6 +41,11 @@ function colsum(x::SubArray{T,2,P}) where {T,P<:AbstractSparseCSC}
 end
 
 # Functions for finding nonzero rows and columns from Dan Getz, http://stackoverflow.com/questions/43968445/identify-which-rows-or-columns-have-values-in-sparse-matrix
+
+# Index types without a method of their own, such as `Vector{Int32}`
+nzrows(b::SubArray{T,2,P} where {T,P<:AbstractSparseCSC}) = nzrows(_intview(b))
+nzcols(b::SubArray{T,2,P} where {T,P<:AbstractSparseCSC}) = nzcols(_intview(b))
+_intview(b) = view(parent(b), map(i -> collect(Int, i), parentindices(b))...)
 
 function nzrows(a::AbstractSparseCSC)
     active = falses(size(a, 1))
@@ -110,7 +126,7 @@ function findin2(inds,v,w)
     return res
 end
 
-function nzrows(b::SubArray{T,2,P,Tuple{Vector{Int64}, U}} where {T,P<:AbstractSparseCSC, U<:Union{M, Vector{Int}}} where {M <: AbstractUnitRange{Int64}}
+function nzrows(b::SubArray{T,2,P,M} where {T,P<:AbstractSparseCSC, M<:Tuple{Vector{Int64},Union{AbstractUnitRange{Int64},Vector{Int64}}}}
   )
     pi = parentindices(b)
     active = falses(length(pi[1]))
@@ -122,7 +138,7 @@ function nzrows(b::SubArray{T,2,P,Tuple{Vector{Int64}, U}} where {T,P<:AbstractS
     return findall(active)
 end
 
-function nzrows(b::SubArray{T,2,P,Tuple{M, U}} where {T,P<:AbstractSparseCSC, U<:Union{M, Vector{Int}}} where M <: AbstractUnitRange{Int64}
+function nzrows(b::SubArray{T,2,P,M} where {T,P<:AbstractSparseCSC, M<:Tuple{AbstractUnitRange{Int64},Union{AbstractUnitRange{Int64},Vector{Int64}}}}
   )
     pi = parentindices(b)
     rv = rowvals(b.parent)
